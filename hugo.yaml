@@ -1,7 +1,6 @@
 baseURL: https://192.168.86.4/mysite/public
 languageCode: en-us
 title: Pradeep's Cloud Blog
-
 uglyURLs: true
 
 # Use Hugo modules to add theme

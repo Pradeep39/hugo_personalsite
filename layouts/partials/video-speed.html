@@ -1,0 +1,46 @@
+{{- /* Playback-speed buttons under every video in a post (site override; theme's scripts.html is one line). */ -}}
+{{- if eq .Page.Kind "page" }}
+<style>
+  .vspeed { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: .3rem; margin: .35rem 0 1rem; font-size: .8rem; }
+  .vspeed span { opacity: .65; margin-right: .2rem; }
+  .vspeed button { border: 1px solid currentColor; background: transparent; color: inherit; opacity: .6;
+                   border-radius: 999px; padding: .05rem .6rem; line-height: 1.5; cursor: pointer; }
+  .vspeed button:hover { opacity: .9; }
+  .vspeed button[aria-pressed="true"] { opacity: 1; background: #2e7dd7; border-color: #2e7dd7; color: #fff; }
+</style>
+<script>
+(function () {
+  var RATES = [0.5, 0.75, 1, 1.25, 1.5, 2];
+  function attach(v) {
+    if (v.dataset.vspeed) return;
+    v.dataset.vspeed = "1";
+    var bar = document.createElement("div");
+    bar.className = "vspeed";
+    bar.setAttribute("role", "group");
+    bar.setAttribute("aria-label", "Playback speed");
+    bar.innerHTML = "<span>Speed</span>";
+    RATES.forEach(function (r) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = r + "\u00d7";
+      b.setAttribute("aria-pressed", r === 1 ? "true" : "false");
+      b.addEventListener("click", function () {
+        v.playbackRate = r;
+        v.defaultPlaybackRate = r; // survives the loop restarting
+        if (v.paused) v.play().catch(function () {});
+      });
+      bar.appendChild(b);
+    });
+    // keep the buttons in sync if the speed is changed elsewhere (e.g. Chrome's own menu)
+    v.addEventListener("ratechange", function () {
+      bar.querySelectorAll("button").forEach(function (b, i) {
+        b.setAttribute("aria-pressed", Math.abs(RATES[i] - v.playbackRate) < 1e-6 ? "true" : "false");
+      });
+    });
+    v.insertAdjacentElement("afterend", bar);
+  }
+  function run() { document.querySelectorAll(".post-content video, article video, .content video").forEach(attach); }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", run); else run();
+})();
+</script>
+{{- end }}

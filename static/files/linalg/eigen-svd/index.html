@@ -1,0 +1,850 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eigenvectors → SVD: a visual, hands-on tutorial</title>
+<style>
+:root {
+  --bg: #0e1015; --panel: #161922; --panel2: #1c2030; --ink: #e8e6e1; --muted: #9aa0ad; --line: #2a2f3d;
+  --grid: #262b38; --axis: #4b5263;
+  --i: #ff6b6b; --j: #4ade80; --v: #60a5fa; --av: #fbbf24; --eig: #c084fc; --ell: #22d3ee; --u: #f472b6;
+  --accent: #ff5c93;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.65 var(--serif); }
+header.hero { padding: 72px 24px 40px; text-align: center; background: radial-gradient(ellipse at top, #1d2235 0%, var(--bg) 70%); }
+header.hero h1 { font: 700 clamp(30px, 5vw, 50px)/1.1 var(--sans); margin: 0 0 14px; letter-spacing: -.02em; }
+header.hero h1 span { color: var(--accent); }
+header.hero p { color: var(--muted); max-width: 640px; margin: 0 auto; font-size: 18px; }
+nav.toc { position: sticky; top: 0; z-index: 10; background: rgb(14 16 21 / .92); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+nav.toc ol { display: flex; gap: 4px; list-style: none; margin: 0 auto; padding: 8px 16px; max-width: 1100px; overflow-x: auto; font: 13px var(--sans); counter-reset: s; }
+nav.toc li { counter-increment: s; }
+nav.toc a { display: block; padding: 4px 10px; border-radius: 6px; color: var(--muted); text-decoration: none; white-space: nowrap; }
+nav.toc a::before { content: counter(s) ". "; opacity: .6; }
+nav.toc a:hover, nav.toc a.on { color: var(--ink); background: var(--panel2); }
+main { max-width: 900px; margin: 0 auto; padding: 0 22px 120px; }
+section { padding-top: 56px; }
+h2 { font: 700 28px/1.2 var(--sans); margin: 0 0 6px; letter-spacing: -.01em; }
+h2 small { display: block; font: 600 12px var(--sans); color: var(--accent); text-transform: uppercase; letter-spacing: .12em; margin-bottom: 6px; }
+h3 { font: 600 19px var(--sans); margin: 28px 0 6px; }
+p { margin: 12px 0; }
+.muted { color: var(--muted); }
+strong { color: #fff; }
+.c-i { color: var(--i); } .c-j { color: var(--j); } .c-v { color: var(--v); } .c-av { color: var(--av); }
+.c-eig { color: var(--eig); } .c-ell { color: var(--ell); } .c-u { color: var(--u); }
+.math { font-family: var(--serif); font-style: italic; white-space: nowrap; }
+.math b, .math .up { font-style: normal; font-weight: 700; }
+.eq { display: block; text-align: center; margin: 18px 0; font-size: 21px; font-style: italic; }
+.eq .note { display: block; font: 13px var(--sans); color: var(--muted); font-style: normal; margin-top: 4px; }
+.mat { display: inline-grid; grid-template-columns: repeat(2, auto); gap: 0 .8em; padding: 0 .35em; vertical-align: middle; font-style: normal;
+  border-left: 2px solid currentColor; border-right: 2px solid currentColor; border-radius: 5px; font-family: var(--mono); font-size: .8em; line-height: 1.5; }
+.mat.col { grid-template-columns: auto; }
+.mat span { text-align: right; }
+.callout { border-left: 3px solid var(--accent); background: var(--panel); padding: 12px 16px; border-radius: 0 8px 8px 0; margin: 20px 0; }
+.callout.idea { border-color: var(--ell); }
+.callout b { font-family: var(--sans); font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: var(--accent); display: block; margin-bottom: 2px; }
+.callout.idea b { color: var(--ell); }
+
+.widget { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; margin: 24px -10px; padding: 16px; font: 14px/1.5 var(--sans); }
+.widget .row { display: flex; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+.widget canvas { display: block; width: 100%; max-width: 440px; aspect-ratio: 1; background: #10131a; border-radius: 10px; touch-action: none; }
+.widget .plot { flex: 1 1 300px; min-width: 260px; }
+.widget .plot .cap { text-align: center; color: var(--muted); font-size: 12.5px; margin-top: 6px; }
+.widget .side { flex: 1 1 220px; min-width: 220px; display: flex; flex-direction: column; gap: 12px; }
+.ctrl { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; }
+.ctrl label { display: grid; gap: 2px; font-size: 12px; color: var(--muted); }
+.ctrl label output { color: var(--ink); font-family: var(--mono); font-size: 12px; float: right; }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.presets { display: flex; flex-wrap: wrap; gap: 5px; }
+button { font: 12.5px var(--sans); color: var(--ink); background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #1a0710; font-weight: 600; }
+.readout { background: #10131a; border-radius: 8px; padding: 10px 12px; font: 13px/1.6 var(--mono); }
+.readout .k { color: var(--muted); }
+.badge { display: inline-block; padding: 2px 9px; border-radius: 99px; font: 600 12px var(--sans); }
+.badge.yes { background: color-mix(in srgb, var(--eig) 25%, transparent); color: var(--eig); }
+.badge.no { background: var(--panel2); color: var(--muted); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.legend i { display: inline-block; width: 18px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+.steps { display: flex; gap: 6px; flex-wrap: wrap; }
+.steps button.on { background: color-mix(in srgb, var(--accent) 22%, var(--panel2)); border-color: var(--accent); }
+.check { display: flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+.spectrum { width: 100%; height: 120px; background: #10131a; border-radius: 8px; }
+.imgs { display: flex; gap: 12px; flex-wrap: wrap; }
+.imgs figure { margin: 0; flex: 1 1 180px; }
+.imgs canvas { image-rendering: pixelated; max-width: 260px; }
+.imgs figcaption { text-align: center; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+footer { text-align: center; color: var(--muted); font: 13px var(--sans); padding: 40px 0; }
+@media (max-width: 640px) { .widget { margin: 20px -12px; border-radius: 0; } }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <h1>From <span>Eigenvectors</span> to the <span>SVD</span></h1>
+  <p>A hands-on tour: every picture below is live, so drag, slide and play. We start where matrices bend space, find the directions they don't bend, and end with the decomposition that works for <em>every</em> matrix.</p>
+</header>
+
+<nav class="toc"><ol>
+  <li><a href="#s1">Matrices move space</a></li>
+  <li><a href="#s2">Eigenvectors</a></li>
+  <li><a href="#s3">Eigenvalues</a></li>
+  <li><a href="#s4">Diagonalization</a></li>
+  <li><a href="#s5">Repeat &amp; converge</a></li>
+  <li><a href="#s6">Where eigen fails</a></li>
+  <li><a href="#s7">Circles → ellipses</a></li>
+  <li><a href="#s8">Rotate·Stretch·Rotate</a></li>
+  <li><a href="#s9">AᵀA connection</a></li>
+  <li><a href="#s10">Compression</a></li>
+</ol></nav>
+
+<main>
+
+<!-- ============================================================ 1 -->
+<section id="s1">
+  <h2><small>Warm-up</small>A matrix is a way to move space</h2>
+  <p>A 2×2 matrix <span class="math">A</span> sends every arrow <span class="math c-v"><b>x</b></span> in the plane to a new arrow <span class="math c-av">A<b>x</b></span>. The whole story is told by where it sends the two basis arrows: its first column is where <span class="math c-i"><b>î</b></span> lands, its second column is where <span class="math c-j"><b>ĵ</b></span> lands. Grid lines stay straight, parallel and evenly spaced, and that's what "linear" means.</p>
+  <div class="widget" id="w1">
+    <div class="row">
+      <div class="plot"><canvas></canvas><div class="cap">Slide <b>t</b> to morph from "do nothing" (t = 0) to the full transformation (t = 1).</div></div>
+      <div class="side">
+        <div class="mc"></div>
+        <label class="check" style="display:grid;gap:2px">t (morph) <input type="range" class="t" min="0" max="1" step="0.01" value="1"></label>
+        <div class="legend"><span><i style="background:var(--i)"></i>Aî (column 1)</span><span><i style="background:var(--j)"></i>Aĵ (column 2)</span><span><i style="background:var(--ell)"></i>unit circle → ?</span></div>
+        <div class="readout r"></div>
+      </div>
+    </div>
+  </div>
+  <p>Notice that most arrows get <em>knocked off their line</em>: they point somewhere new afterwards. Try the <b>Shear</b> preset: almost every arrow tilts. But a few special arrows don't…</p>
+</section>
+
+<!-- ============================================================ 2 -->
+<section id="s2">
+  <h2><small>The big idea</small>Eigenvectors: the directions that don't turn</h2>
+  <p>An <strong>eigenvector</strong> of <span class="math">A</span> is a non-zero arrow that the transformation only <em>stretches or flips</em>, so it stays on its own line through the origin:</p>
+  <span class="eq">A<b>v</b> = λ<b>v</b><span class="note">"A applied to v is just v, scaled by some number λ"</span></span>
+  <p>Hunt for them yourself. Drag the <span class="c-v">blue arrow <b>v</b></span> around the circle and watch <span class="c-av">A<b>v</b></span>. When the two line up, you've found an eigen-direction. Or press <b>Sweep</b> to try every direction, and <b>Show all</b> to see the whole field at once.</p>
+  <div class="widget" id="w2">
+    <div class="row">
+      <div class="plot"><canvas></canvas><div class="cap">Drag the blue tip. Dashed purple lines are the true eigen-directions.</div></div>
+      <div class="side">
+        <div class="mc"></div>
+        <div class="presets"><button class="sweep primary">▶ Sweep</button><label class="check"><input type="checkbox" class="fan"> Show all directions</label><label class="check"><input type="checkbox" class="reveal" checked> Reveal eigenlines</label></div>
+        <div class="readout r"></div>
+      </div>
+    </div>
+  </div>
+  <div class="callout idea"><b>Intuition</b>With <b>Show all</b> on, each little arrow is coloured by how much A <em>turns</em> it. Eigen-directions are exactly where the turning drops to zero. They are the "calm" lines of the transformation.</div>
+</section>
+
+<!-- ============================================================ 3 -->
+<section id="s3">
+  <h2><small>How much?</small>Eigenvalues: the stretch along each calm line</h2>
+  <p>The number <span class="math">λ</span> is the <strong>eigenvalue</strong>: how much the eigenvector gets stretched. <span class="math">λ = 3</span> triples it, <span class="math">λ = 0.5</span> halves it, a negative <span class="math">λ</span> flips it to point the other way, and <span class="math">λ = 0</span> squashes that whole line onto the origin.</p>
+  <p>To find them without hunting, rewrite <span class="math">A<b>v</b> = λ<b>v</b></span> as <span class="math">(A − λI)<b>v</b> = <b>0</b></span>. A non-zero <b>v</b> can only be sent to zero if <span class="math">A − λI</span> collapses the plane, i.e. when its determinant is zero:</p>
+  <span class="eq">det(A − λI) = λ² − (trace A)·λ + det A = 0<span class="note">the characteristic equation of a 2×2 matrix, which is just a quadratic</span></span>
+  <p>Two beautiful facts fall out: the eigenvalues <em>add up</em> to the trace (the diagonal sum), and <em>multiply</em> to the determinant (the area-scaling factor). Watch both live:</p>
+  <div class="widget" id="w3">
+    <div class="row">
+      <div class="plot"><canvas></canvas><div class="cap">The unit square (area 1) becomes a parallelogram of area |det A| = |λ₁·λ₂|.</div></div>
+      <div class="side">
+        <div class="mc"></div>
+        <div class="readout r"></div>
+      </div>
+    </div>
+  </div>
+  <div class="callout"><b>Try the Rotation preset</b>The quadratic has no real roots: the eigenvalues are complex. Geometrically, a rotation turns <em>every</em> direction, so there is no calm line to find. Keep that in mind, because it's one of the reasons we'll need the SVD.</div>
+</section>
+
+<!-- ============================================================ 4 -->
+<section id="s4">
+  <h2><small>The payoff</small>Diagonalization: change basis, stretch, change back</h2>
+  <p>If <span class="math">A</span> has two independent eigenvectors, they make a perfect coordinate system for it. Put them as columns of <span class="math">P</span> and the eigenvalues on the diagonal of <span class="math">Λ</span>:</p>
+  <span class="eq">A = P Λ P⁻¹<span class="note">read right to left: re-express in eigen-coordinates → stretch each axis by λ → go back</span></span>
+  <p>So a seemingly complicated transformation is secretly <em>just two stretches</em>, viewed in the right coordinates. Step through it, or press play:</p>
+  <div class="widget" id="w4">
+    <div class="row">
+      <div class="plot"><canvas></canvas><div class="cap">Purple arrows are the eigenvectors; watch them stay on their lines.</div></div>
+      <div class="side">
+        <div class="mc"></div>
+        <div class="steps"><button data-s="0">Start</button><button data-s="1">① P⁻¹</button><button data-s="2">② Λ</button><button data-s="3">③ P</button><button class="play primary">▶ Play</button></div>
+        <input type="range" class="s" min="0" max="3" step="0.01" value="0">
+        <div class="readout r"></div>
+      </div>
+    </div>
+  </div>
+  <p class="muted">Why care? Because powers become trivial: <span class="math">A<sup>n</sup> = P Λ<sup>n</sup> P⁻¹</span>, and <span class="math">Λ<sup>n</sup></span> just raises each λ to the n-th power. That's the engine behind the next demo.</p>
+</section>
+
+<!-- ============================================================ 5 -->
+<section id="s5">
+  <h2><small>Long-run behaviour</small>Apply it again and again</h2>
+  <p>Hit a cloud of random arrows with <span class="math">A</span> over and over (rescaling so they stay on screen). The component along the eigenvector with the <em>largest</em> |λ| grows fastest, so everything swings towards that direction. This is the <strong>power method</strong>, the idea behind Google's original PageRank, and how many large eigenproblems are solved.</p>
+  <div class="widget" id="w5">
+    <div class="row">
+      <div class="plot"><canvas></canvas><div class="cap">Arrows normalised after each step. Purple: dominant eigen-direction.</div></div>
+      <div class="side">
+        <div class="mc"></div>
+        <div class="presets"><button class="step primary">Apply A once</button><button class="run">▶ Run</button><button class="reset">Reset cloud</button></div>
+        <div class="readout r"></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================ 6 -->
+<section id="s6">
+  <h2><small>The catch</small>Where eigenvectors fall short</h2>
+  <p>Eigen-decomposition is wonderful when it works, but it has gaps:</p>
+  <ul>
+    <li><strong>Rotations</strong> (and anything with a rotating part) have no real eigenvectors at all.</li>
+    <li><strong>Shears</strong> like <span class="math">[[1, 1], [0, 1]]</span> have only <em>one</em> eigen-direction, which is not enough to build P.</li>
+    <li>Even when eigenvectors exist, they're generally <strong>not perpendicular</strong>, so "eigen-coordinates" are skewed and can be badly conditioned.</li>
+    <li>And a <strong>non-square</strong> matrix (say, 1000 users × 50 movies) doesn't map a space to itself, so <span class="math">A<b>v</b> = λ<b>v</b></span> doesn't even make sense.</li>
+  </ul>
+  <p>We'd love a decomposition that <em>always</em> exists, uses <em>perpendicular</em> directions, and works for <em>any</em> shape. The trick is to stop asking "which directions don't turn?" and ask instead: <strong>which perpendicular directions stay perpendicular?</strong></p>
+</section>
+
+<!-- ============================================================ 7 -->
+<section id="s7">
+  <h2><small>The SVD, geometrically</small>Every matrix turns circles into ellipses</h2>
+  <p>Look at what <span class="math">A</span> does to the unit circle: it always becomes an <span class="c-ell">ellipse</span> (possibly squashed flat). An ellipse has two perpendicular axes: the longest and shortest stretch directions. Here is the key fact:</p>
+  <div class="callout idea"><b>The SVD in one sentence</b>There is always a pair of <em>perpendicular</em> input directions <span class="c-v"><b>v₁</b>, <b>v₂</b></span> that <span class="math">A</span> sends to the <em>perpendicular</em> axes of the ellipse, <span class="c-u">σ₁<b>u₁</b></span> and <span class="c-u">σ₂<b>u₂</b></span>.</div>
+  <p>The lengths <span class="math">σ₁ ≥ σ₂ ≥ 0</span> are the <strong>singular values</strong>: the most and the least that <span class="math">A</span> stretches any unit arrow. Drag the input arrow on the left and watch its image on the right; notice its length never leaves the range [σ₂, σ₁].</p>
+  <div class="widget" id="w7">
+    <div class="row">
+      <div class="plot"><canvas class="in"></canvas><div class="cap">Input: unit circle, <span class="c-v">v₁ ⟂ v₂</span>, and a draggable <span class="c-v">x</span></div></div>
+      <div class="plot"><canvas class="out"></canvas><div class="cap">Output: ellipse, <span class="c-u">σ₁u₁ ⟂ σ₂u₂</span>, and <span class="c-av">Ax</span></div></div>
+    </div>
+    <div class="row" style="margin-top:12px">
+      <div class="side"><div class="mc"></div></div>
+      <div class="side"><div class="readout r"></div><label class="check"><input type="checkbox" class="cmp"> Also show eigenvectors (for comparison)</label></div>
+    </div>
+  </div>
+  <p>Switch on the eigenvector comparison with the <b>Shear</b> preset: the eigenvectors are lopsided (or missing), but the singular vectors are always a clean perpendicular pair.</p>
+</section>
+
+<!-- ============================================================ 8 -->
+<section id="s8">
+  <h2><small>Any matrix = three simple moves</small>Rotate · Stretch · Rotate</h2>
+  <p>Writing the perpendicular directions as columns of two rotation matrices <span class="math">V</span> and <span class="math">U</span>, and the stretches in <span class="math">Σ</span>:</p>
+  <span class="eq">A = U Σ Vᵀ<span class="note">① Vᵀ rotates the v's onto the axes · ② Σ stretches each axis by σ · ③ U rotates the axes onto the u's</span></span>
+  <p>Compare this to <span class="math">PΛP⁻¹</span>: same "change coordinates → stretch → change back" shape, but now the coordinate changes are <em>pure rotations</em> (no skewing), the input and output get <em>their own</em> rotations, and it works for <em>every</em> matrix, shears and rotations included.</p>
+  <div class="widget" id="w8">
+    <div class="row">
+      <div class="plot"><canvas></canvas><div class="cap">A smiley, the unit circle and a grid ride through the three steps.</div></div>
+      <div class="side">
+        <div class="mc"></div>
+        <div class="steps"><button data-s="0">Start</button><button data-s="1">① Vᵀ</button><button data-s="2">② Σ</button><button data-s="3">③ U</button><button class="play primary">▶ Play</button></div>
+        <input type="range" class="s" min="0" max="3" step="0.01" value="0">
+        <div class="readout r"></div>
+      </div>
+    </div>
+  </div>
+  <p class="muted">If <span class="math">det A &lt; 0</span>, the matrix also flips the plane (a mirror image). The demo shows that flip as a negative stretch in step ②, so the smiley turns over. Mathematically we'd absorb the sign into U and keep σ₂ ≥ 0.</p>
+</section>
+
+<!-- ============================================================ 9 -->
+<section id="s9">
+  <h2><small>Closing the loop</small>The SVD is hiding in an eigenproblem</h2>
+  <p>How do you <em>compute</em> V and σ? Look at <span class="math">AᵀA</span>. Since <span class="math">A = UΣVᵀ</span>,</p>
+  <span class="eq">AᵀA = V Σᵀ Uᵀ U Σ Vᵀ = V Σ² Vᵀ<span class="note">U is a rotation, so UᵀU = I</span></span>
+  <p>That's an eigen-decomposition! So: the <strong>right singular vectors V are the eigenvectors of AᵀA</strong>, and the <strong>singular values are the square roots of its eigenvalues</strong>. Because <span class="math">AᵀA</span> is symmetric, its eigenvectors are always real and perpendicular, which are exactly the guarantees eigen-decomposition was missing. (Likewise U comes from <span class="math">AAᵀ</span>.)</p>
+  <div class="widget" id="w9">
+    <div class="row">
+      <div class="side" style="flex:1 1 260px"><div class="mc"></div></div>
+      <div class="side" style="flex:2 1 320px"><div class="readout r"></div></div>
+    </div>
+  </div>
+  <div class="callout"><b>Special case</b>For a <em>symmetric</em> matrix with non-negative eigenvalues, U = V and σ = λ: the SVD and the eigen-decomposition are the same thing. Try the <b>Symmetric</b> preset.</div>
+</section>
+
+<!-- ============================================================ 10 -->
+<section id="s10">
+  <h2><small>Why it matters</small>Keep the big stretches, drop the rest</h2>
+  <p>For a big matrix (like an image, where each entry is a pixel brightness) the SVD is a sum of simple layers:</p>
+  <span class="eq">A = σ₁ u₁v₁ᵀ + σ₂ u₂v₂ᵀ + σ₃ u₃v₃ᵀ + …<span class="note">each term is a "rank-1" image: one column pattern times one row pattern</span></span>
+  <p>Singular values are sorted, and usually fall off fast, so the first few layers carry most of the picture. Keeping only <em>k</em> layers gives the <strong>best possible</strong> rank-<em>k</em> approximation (the theorem of Eckart and Young). That's image compression, noise removal, recommendation systems and PCA in one idea. Slide <em>k</em>, or draw your own picture:</p>
+  <div class="widget" id="w10">
+    <div class="imgs">
+      <figure><canvas class="orig" width="96" height="96"></canvas><figcaption>Original (96×96) · <button class="draw">✎ Draw</button> <button class="clear">Clear</button> <button class="reset">Reset</button></figcaption></figure>
+      <figure><canvas class="approx" width="96" height="96"></canvas><figcaption class="cap2">Rank k</figcaption></figure>
+    </div>
+    <div style="margin-top:12px">
+      <label style="display:grid;gap:2px;font-size:12px;color:var(--muted)">k = number of layers kept <output class="kout" style="color:var(--ink);font-family:var(--mono)"></output><input type="range" class="k" min="1" max="96" value="8"></label>
+      <canvas class="spectrum" width="900" height="240"></canvas>
+      <div class="readout r" style="margin-top:8px"></div>
+    </div>
+  </div>
+  <div class="callout idea"><b>The whole journey</b>Eigenvectors find the directions a square matrix leaves on their own line. The SVD finds, for <em>any</em> matrix, the perpendicular directions it sends to perpendicular directions, and ranks them by how much they matter. Rotate, stretch, rotate.</div>
+</section>
+
+</main>
+<footer>Built as a companion to “Gentle Introduction to Matrices and Linear Algebra” · everything is computed live in your browser, no libraries.</footer>
+
+<!-- ======================================================================= math (pure, testable) -->
+<script id="la">
+(function (root) {
+  const EPS = 1e-9;
+  // 2×2 matrices as [a, b, c, d] = [[a, b], [c, d]]
+  const mul = (A, B) => [A[0]*B[0] + A[1]*B[2], A[0]*B[1] + A[1]*B[3], A[2]*B[0] + A[3]*B[2], A[2]*B[1] + A[3]*B[3]];
+  const apply = (A, v) => [A[0]*v[0] + A[1]*v[1], A[2]*v[0] + A[3]*v[1]];
+  const det = (A) => A[0]*A[3] - A[1]*A[2];
+  const tr = (A) => A[0] + A[3];
+  const T = (A) => [A[0], A[2], A[1], A[3]];
+  const inv = (A) => { const d = det(A); return [A[3]/d, -A[1]/d, -A[2]/d, A[0]/d]; };
+  const lerp = (A, B, t) => A.map((x, i) => x + (B[i] - x) * t);
+  const I = [1, 0, 0, 1];
+  const rot = (th) => [Math.cos(th), -Math.sin(th), Math.sin(th), Math.cos(th)];
+  const norm = (v) => Math.hypot(v[0], v[1]);
+  const unit = (v) => { const n = norm(v) || 1; return [v[0]/n, v[1]/n]; };
+
+  /** Eigen-decomposition of a 2×2 matrix. Returns {real, l1, l2, v1, v2, defective, re, im}. |l1| >= |l2|. */
+  function eig2(A) {
+    const t = tr(A), d = det(A), disc = t*t - 4*d;
+    if (disc < -1e-12) return { real: false, re: t/2, im: Math.sqrt(-disc)/2, trace: t, det: d };
+    const s = Math.sqrt(Math.max(0, disc));
+    let l1 = (t + s)/2, l2 = (t - s)/2;
+    if (Math.abs(l2) > Math.abs(l1)) [l1, l2] = [l2, l1];
+    const vecFor = (l) => {
+      const [a, b, c, dd] = A;
+      // (A - lI) v = 0: use the larger row for stability
+      const r1 = [a - l, b], r2 = [c, dd - l];
+      const r = norm(r1) >= norm(r2) ? r1 : r2;
+      if (norm(r) < EPS) return null; // A = lI: every vector is an eigenvector
+      return unit([-r[1], r[0]]);
+    };
+    let v1 = vecFor(l1), v2 = vecFor(l2);
+    if (!v1 && !v2) { v1 = [1, 0]; v2 = [0, 1]; } // scalar matrix
+    else if (!v1) v1 = [-v2[1], v2[0]];
+    else if (!v2) v2 = [-v1[1], v1[0]];
+    // repeated eigenvalue with only one direction (shear-like) → defective
+    const defective = Math.abs(l1 - l2) < 1e-9 && Math.abs(v1[0]*v2[1] - v1[1]*v2[0]) < 1e-6;
+    return { real: true, l1, l2, v1, v2, defective, trace: t, det: d };
+  }
+
+  /**
+   * SVD of a 2×2: A = U · diag(s1, s2signed) · Vᵀ with U, V proper rotations (det +1).
+   * s1 >= |s2|; s2signed < 0 exactly when det A < 0 (the flip). Also returns v1, v2, u1, u2 and angles.
+   */
+  function svd2(A) {
+    const AtA = mul(T(A), A);
+    // symmetric eigen of AtA
+    const p = AtA[0], q = AtA[1], r = AtA[3];
+    const th = 0.5 * Math.atan2(2*q, p - r); // angle of the principal axis
+    let v1 = [Math.cos(th), Math.sin(th)], v2 = [-Math.sin(th), Math.cos(th)];
+    let s1 = norm(apply(A, v1)), s2 = norm(apply(A, v2));
+    if (s2 > s1) { [s1, s2] = [s2, s1]; [v1, v2] = [v2, [-v1[0], -v1[1]]]; } // keep V a rotation
+    const Av1 = apply(A, v1);
+    const u1 = s1 > EPS ? [Av1[0]/s1, Av1[1]/s1] : [1, 0];
+    const u2 = [-u1[1], u1[0]];
+    const Av2 = apply(A, v2);
+    const s2signed = Av2[0]*u2[0] + Av2[1]*u2[1]; // negative ⇔ det A < 0
+    const V = [v1[0], v2[0], v1[1], v2[1]];
+    const U = [u1[0], u2[0], u1[1], u2[1]];
+    return { s1, s2: Math.abs(s2signed), s2signed, v1, v2, u1, u2: s2signed < 0 ? [-u2[0], -u2[1]] : u2, U, V,
+      angV: Math.atan2(v1[1], v1[0]), angU: Math.atan2(u1[1], u1[0]) };
+  }
+
+  /** One-sided Jacobi SVD of an m×n matrix (rows of Float64Array). Returns {s, U (m×r cols), V (n×r cols)} sorted. */
+  function svd(Arows) {
+    const m = Arows.length, n = Arows[0].length;
+    // work on columns
+    const W = Array.from({ length: n }, (_, j) => Float64Array.from({ length: m }, (_, i) => Arows[i][j]));
+    const V = Array.from({ length: n }, (_, j) => { const c = new Float64Array(n); c[j] = 1; return c; });
+    for (let sweep = 0; sweep < 40; sweep++) {
+      let off = 0;
+      for (let p = 0; p < n - 1; p++) for (let q = p + 1; q < n; q++) {
+        const a = W[p], b = W[q];
+        let alpha = 0, beta = 0, gamma = 0;
+        for (let i = 0; i < m; i++) { alpha += a[i]*a[i]; beta += b[i]*b[i]; gamma += a[i]*b[i]; }
+        if (Math.abs(gamma) <= 1e-12 * Math.sqrt(alpha * beta) || gamma === 0) continue;
+        off = Math.max(off, Math.abs(gamma) / Math.sqrt(alpha * beta));
+        const zeta = (beta - alpha) / (2 * gamma);
+        const t = Math.sign(zeta || 1) / (Math.abs(zeta) + Math.sqrt(1 + zeta*zeta));
+        const c = 1 / Math.sqrt(1 + t*t), s = c * t;
+        for (let i = 0; i < m; i++) { const x = a[i], y = b[i]; a[i] = c*x - s*y; b[i] = s*x + c*y; }
+        const vp = V[p], vq = V[q];
+        for (let i = 0; i < n; i++) { const x = vp[i], y = vq[i]; vp[i] = c*x - s*y; vq[i] = s*x + c*y; }
+      }
+      if (off < 1e-10) break;
+    }
+    const sv = W.map((col) => Math.sqrt(col.reduce((acc, x) => acc + x*x, 0)));
+    const order = sv.map((_, i) => i).sort((i, j) => sv[j] - sv[i]);
+    return {
+      s: order.map((i) => sv[i]),
+      U: order.map((i) => W[i].map((x) => (sv[i] > EPS ? x / sv[i] : 0))),
+      V: order.map((i) => V[i]),
+      m, n,
+    };
+  }
+
+  /** Rank-k reconstruction from svd() output → rows. */
+  function lowRank(S, k) {
+    const out = Array.from({ length: S.m }, () => new Float64Array(S.n));
+    for (let r = 0; r < Math.min(k, S.s.length); r++) {
+      const s = S.s[r], u = S.U[r], v = S.V[r];
+      if (s < EPS) continue;
+      for (let i = 0; i < S.m; i++) { const su = s * u[i]; if (!su) continue; const row = out[i]; for (let j = 0; j < S.n; j++) row[j] += su * v[j]; }
+    }
+    return out;
+  }
+
+  const LA = { mul, apply, det, tr, T, inv, lerp, I, rot, norm, unit, eig2, svd2, svd, lowRank };
+  if (typeof module !== 'undefined') module.exports = LA;
+  else root.LA = LA;
+})(this);
+</script>
+
+<!-- ======================================================================= UI -->
+<script>
+(() => {
+const { mul, apply, det, tr, T, inv, lerp, I, rot, norm, unit, eig2, svd2, svd, lowRank } = window.LA;
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const C = {};
+for (const k of ['grid', 'axis', 'i', 'j', 'v', 'av', 'eig', 'ell', 'u', 'accent', 'muted', 'ink']) C[k] = css(`--${k}`);
+const f = (x, d = 2) => (Math.abs(x) < 5e-3 ? 0 : x).toFixed(d).replace(/^-?0\.00$/, '0.00');
+const matHTML = (A, d = 2) => `<span class="mat">${A.map((x) => `<span>${f(x, d)}</span>`).join('')}</span>`;
+const vecHTML = (v, d = 2) => `<span class="mat col"><span>${f(v[0], d)}</span><span>${f(v[1], d)}</span></span>`;
+
+// ------------------------------------------------------------------ plotting
+class Plane {
+  constructor(canvas, range = 3.2) {
+    this.cv = canvas; this.range = range; this.ctx = canvas.getContext('2d');
+    this.handles = []; this.drag = null;
+    new ResizeObserver(() => this.resize()).observe(canvas);
+    canvas.addEventListener('pointerdown', (e) => this.down(e));
+    canvas.addEventListener('pointermove', (e) => this.move(e));
+    canvas.addEventListener('pointerup', (e) => this.up(e));
+    canvas.addEventListener('pointercancel', (e) => this.up(e));
+    this.resize();
+  }
+  resize() {
+    const r = this.cv.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    this.w = r.width || 400; this.h = r.height || 400;
+    this.cv.width = Math.round(this.w * dpr); this.cv.height = Math.round(this.h * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.s = Math.min(this.w, this.h) / (2 * this.range);
+    this.onresize?.();
+  }
+  px(p) { return [this.w / 2 + p[0] * this.s, this.h / 2 - p[1] * this.s]; }
+  world(x, y) { return [(x - this.w / 2) / this.s, (this.h / 2 - y) / this.s]; }
+  evPt(e) { const r = this.cv.getBoundingClientRect(); return this.world(e.clientX - r.left, e.clientY - r.top); }
+  down(e) {
+    const p = this.evPt(e);
+    let best = null, bd = 0.35;
+    for (const h of this.handles) { const q = h.get(); const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < bd) { bd = d; best = h; } }
+    if (best) { this.drag = best; this.cv.setPointerCapture(e.pointerId); e.preventDefault(); best.set(p); }
+  }
+  move(e) {
+    if (this.drag) { this.drag.set(this.evPt(e)); return; }
+    const p = this.evPt(e);
+    this.cv.style.cursor = this.handles.some((h) => { const q = h.get(); return Math.hypot(q[0] - p[0], q[1] - p[1]) < 0.35; }) ? 'grab' : 'default';
+  }
+  up() { this.drag = null; }
+  clear() { this.ctx.clearRect(0, 0, this.w, this.h); }
+  line(a, b, color, width = 1, dash) {
+    const c = this.ctx; const [x1, y1] = this.px(a), [x2, y2] = this.px(b);
+    c.save(); c.strokeStyle = color; c.lineWidth = width; if (dash) c.setLineDash(dash);
+    c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke(); c.restore();
+  }
+  grid(M = I, color = C.grid, n = 8) {
+    for (let k = -n; k <= n; k++) {
+      const col = k === 0 ? C.axis : color, w = k === 0 ? 1.4 : 1;
+      this.line(apply(M, [k, -n]), apply(M, [k, n]), col, w);
+      this.line(apply(M, [-n, k]), apply(M, [n, k]), col, w);
+    }
+  }
+  axes() { this.line([-99, 0], [99, 0], C.axis, 1); this.line([0, -99], [0, 99], C.axis, 1); }
+  arrow(v, color, width = 2.6, label) {
+    const c = this.ctx; const [x0, y0] = this.px([0, 0]), [x1, y1] = this.px(v);
+    const len = Math.hypot(x1 - x0, y1 - y0); if (len < 1) return;
+    const ux = (x1 - x0) / len, uy = (y1 - y0) / len, hs = Math.min(11, len * 0.4);
+    c.save(); c.strokeStyle = c.fillStyle = color; c.lineWidth = width; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(x0, y0); c.lineTo(x1 - ux * hs * 0.7, y1 - uy * hs * 0.7); c.stroke();
+    c.beginPath(); c.moveTo(x1, y1); c.lineTo(x1 - ux * hs - uy * hs * 0.5, y1 - uy * hs + ux * hs * 0.5); c.lineTo(x1 - ux * hs + uy * hs * 0.5, y1 - uy * hs - ux * hs * 0.5); c.closePath(); c.fill();
+    if (label) { c.font = '600 13px -apple-system, sans-serif'; c.fillText(label, x1 + 6 + uy * 4, y1 - 6 - ux * 4); }
+    c.restore();
+  }
+  poly(pts, color, width = 2, fill, close = true) {
+    const c = this.ctx; c.save(); c.beginPath();
+    pts.forEach((p, i) => { const [x, y] = this.px(p); i ? c.lineTo(x, y) : c.moveTo(x, y); });
+    if (close) c.closePath();
+    if (fill) { c.fillStyle = fill; c.fill(); }
+    if (color) { c.strokeStyle = color; c.lineWidth = width; c.stroke(); }
+    c.restore();
+  }
+  dot(p, color, r = 5) { const c = this.ctx; const [x, y] = this.px(p); c.save(); c.fillStyle = color; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.restore(); }
+  text(p, s, color, align = 'left') { const c = this.ctx; const [x, y] = this.px(p); c.save(); c.fillStyle = color; c.font = '600 13px -apple-system, sans-serif'; c.textAlign = align; c.fillText(s, x, y); c.restore(); }
+}
+const circle = (n = 120) => Array.from({ length: n }, (_, k) => [Math.cos((k / n) * 2 * Math.PI), Math.sin((k / n) * 2 * Math.PI)]);
+const mapPts = (M, pts) => pts.map((p) => apply(M, p));
+
+// ------------------------------------------------------------------ matrix controls
+const PRESETS = {
+  Stretch: [2, 0, 0, 0.6], Symmetric: [2, 1, 1, 2], Shear: [1, 1, 0, 1], Rotation: [0.87, -0.5, 0.5, 0.87],
+  Reflection: [0, 1, 1, 0], Projection: [1, 0, 0, 0], General: [1.5, 1.2, 0.2, 0.8], Flip: [1, 0.4, 0.6, -1],
+};
+function matrixControls(host, initial, onChange, names = Object.keys(PRESETS)) {
+  let M = initial.slice();
+  host.innerHTML = `<div class="ctrl">${['a', 'b', 'c', 'd'].map((n, i) => `<label>${['a (row1,col1)', 'b (row1,col2)', 'c (row2,col1)', 'd (row2,col2)'][i]}<output></output>
+    <input type="range" min="-3" max="3" step="0.05" value="${M[i]}"></label>`).join('')}</div>
+    <div class="presets" style="margin-top:8px">${names.map((n) => `<button data-p="${n}">${n}</button>`).join('')}</div>`;
+  const inputs = [...host.querySelectorAll('input')], outs = [...host.querySelectorAll('output')];
+  const show = () => inputs.forEach((el, i) => { el.value = M[i]; outs[i].textContent = f(M[i]); });
+  inputs.forEach((el, i) => el.addEventListener('input', () => { M[i] = parseFloat(el.value); show(); onChange(M.slice()); }));
+  let anim = 0;
+  host.querySelectorAll('[data-p]').forEach((b) => b.addEventListener('click', () => {
+    const from = M.slice(), to = PRESETS[b.dataset.p], t0 = performance.now();
+    cancelAnimationFrame(anim);
+    const step = (now) => {
+      const t = Math.min(1, (now - t0) / 450), e = t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
+      M = lerp(from, to, e); show(); onChange(M.slice());
+      if (t < 1) anim = requestAnimationFrame(step);
+    };
+    anim = requestAnimationFrame(step);
+  }));
+  show();
+  return { get: () => M.slice() };
+}
+const ease = (t) => (t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+function tween(dur, fn, done) { const t0 = performance.now(); let id; const st = (n) => { const t = Math.min(1, (n - t0) / dur); fn(t); if (t < 1) id = requestAnimationFrame(st); else done?.(); }; id = requestAnimationFrame(st); return () => cancelAnimationFrame(id); }
+const eigReadout = (A) => {
+  const e = eig2(A);
+  if (!e.real) return `<span class="k">eigenvalues</span>  ${f(e.re)} ± ${f(e.im)}i  <span class="badge no">complex: no real eigenvectors</span>`;
+  return `<span class="k">λ₁</span> = ${f(e.l1)}   <span class="k">v₁</span> = (${f(e.v1[0])}, ${f(e.v1[1])})<br>`
+    + `<span class="k">λ₂</span> = ${f(e.l2)}   <span class="k">v₂</span> = (${f(e.v2[0])}, ${f(e.v2[1])})`
+    + (e.defective ? `<br><span class="badge no">only one eigen-direction (defective)</span>` : '');
+};
+const eigenLines = (P, A, color = C.eig) => {
+  const e = eig2(A);
+  if (!e.real) return e;
+  for (const v of e.defective ? [e.v1] : [e.v1, e.v2]) P.line([-v[0] * 9, -v[1] * 9], [v[0] * 9, v[1] * 9], color, 1.3, [6, 6]);
+  return e;
+};
+
+// ------------------------------------------------------------------ 1. transformation
+(() => {
+  const host = document.getElementById('w1');
+  const P = new Plane(host.querySelector('canvas'));
+  const tIn = host.querySelector('.t');
+  let A = [1, 1, 0, 1];
+  const F = [[0, 0], [0, 1.6], [0.9, 1.6], [0.9, 1.35], [0.28, 1.35], [0.28, 0.95], [0.75, 0.95], [0.75, 0.7], [0.28, 0.7], [0.28, 0], ];
+  const draw = () => {
+    const M = lerp(I, A, parseFloat(tIn.value));
+    P.clear(); P.grid(I, '#191d27'); P.grid(M);
+    P.poly(mapPts(M, circle()), C.ell, 2);
+    P.poly(mapPts(M, F), null, 0, 'rgba(255,92,147,.35)');
+    P.arrow(apply(M, [1, 0]), C.i, 3, 'Aî'); P.arrow(apply(M, [0, 1]), C.j, 3, 'Aĵ');
+    host.querySelector('.r').innerHTML = `A = ${matHTML(A)}   <span class="k">det</span> = ${f(det(A))}<br><span class="k">columns</span>: Aî = (${f(A[0])}, ${f(A[2])}), Aĵ = (${f(A[1])}, ${f(A[3])})`;
+  };
+  matrixControls(host.querySelector('.mc'), A, (M) => { A = M; draw(); });
+  tIn.addEventListener('input', draw);
+  P.onresize = draw; draw();
+})();
+
+// ------------------------------------------------------------------ 2. eigen hunt
+(() => {
+  const host = document.getElementById('w2');
+  const P = new Plane(host.querySelector('canvas'));
+  let A = [2, 1, 1, 2], ang = 0.5, sweeping = null;
+  const fan = host.querySelector('.fan'), reveal = host.querySelector('.reveal');
+  P.handles.push({ get: () => [Math.cos(ang) * 1.6, Math.sin(ang) * 1.6], set: (p) => { ang = Math.atan2(p[1], p[0]); draw(); } });
+  const draw = () => {
+    P.clear(); P.grid(I);
+    const e = reveal.checked ? eigenLines(P, A) : eig2(A);
+    if (fan.checked) {
+      for (let k = 0; k < 48; k++) {
+        const th = (k / 48) * 2 * Math.PI, v = [Math.cos(th), Math.sin(th)], Av = apply(A, v);
+        const turn = Math.abs(Math.asin(Math.max(-1, Math.min(1, (v[0] * Av[1] - v[1] * Av[0]) / (norm(Av) || 1)))));
+        const hue = 270 - Math.min(1, turn / 1.2) * 230;
+        P.line([0, 0], [Av[0] * 0.55, Av[1] * 0.55], `hsla(${hue},85%,65%,.85)`, 1.6);
+      }
+    }
+    const v = [Math.cos(ang), Math.sin(ang)], Av = apply(A, v);
+    P.poly(circle(), '#30384a', 1, null);
+    P.line([-v[0] * 9, -v[1] * 9], [v[0] * 9, v[1] * 9], 'rgba(96,165,250,.25)', 1);
+    P.arrow(Av, C.av, 3, 'Av');
+    P.arrow([v[0] * 1.6, v[1] * 1.6], C.v, 3.2, 'v');
+    P.dot([v[0] * 1.6, v[1] * 1.6], C.v, 6);
+    const cross = v[0] * Av[1] - v[1] * Av[0], dot = v[0] * Av[0] + v[1] * Av[1];
+    const angle = Math.abs(Math.atan2(cross, dot)) * 180 / Math.PI;
+    const off = Math.min(angle, 180 - angle);
+    const isEig = off < 1.5 && norm(Av) > 1e-3;
+    host.querySelector('.r').innerHTML = `A = ${matHTML(A)}<br><span class="k">angle between v and Av</span> = ${f(angle, 1)}°  ${isEig ? `<span class="badge yes">eigenvector! λ ≈ ${f(dot)}</span>` : '<span class="badge no">turned</span>'}<br><br>${eigReadout(A)}`;
+  };
+  matrixControls(host.querySelector('.mc'), A, (M) => { A = M; draw(); });
+  fan.addEventListener('change', draw); reveal.addEventListener('change', draw);
+  host.querySelector('.sweep').addEventListener('click', () => {
+    if (sweeping) { sweeping(); sweeping = null; return; }
+    const a0 = ang;
+    sweeping = tween(6000, (t) => { ang = a0 + t * Math.PI; draw(); }, () => { sweeping = null; });
+  });
+  P.onresize = draw; draw();
+})();
+
+// ------------------------------------------------------------------ 3. eigenvalues, trace, det
+(() => {
+  const host = document.getElementById('w3');
+  const P = new Plane(host.querySelector('canvas'));
+  let A = [2, 1, 1, 2];
+  const draw = () => {
+    P.clear(); P.grid(I, '#191d27'); P.grid(A);
+    P.poly([[0, 0], [1, 0], [1, 1], [0, 1]], 'rgba(255,255,255,.35)', 1, 'rgba(255,255,255,.06)');
+    P.poly(mapPts(A, [[0, 0], [1, 0], [1, 1], [0, 1]]), C.accent, 2, 'rgba(255,92,147,.18)');
+    const e = eigenLines(P, A);
+    if (e.real) {
+      P.arrow([e.v1[0] * e.l1, e.v1[1] * e.l1], C.eig, 3, `λ₁v₁`);
+      if (!e.defective) P.arrow([e.v2[0] * e.l2, e.v2[1] * e.l2], C.eig, 3, `λ₂v₂`);
+    }
+    P.arrow(apply(A, [1, 0]), C.i, 2); P.arrow(apply(A, [0, 1]), C.j, 2);
+    const t = tr(A), d = det(A), disc = t * t - 4 * d;
+    host.querySelector('.r').innerHTML = `A = ${matHTML(A)}<br>`
+      + `<span class="k">trace</span> = ${f(A[0])} + ${f(A[3])} = ${f(t)}<br><span class="k">det</span> = ${f(A[0])}·${f(A[3])} − ${f(A[1])}·${f(A[2])} = ${f(d)}<br>`
+      + `<span class="k">λ² − ${f(t)}λ + ${f(d)} = 0</span>  (discriminant ${f(disc)})<br><br>${eigReadout(A)}`
+      + (e.real ? `<br><br><span class="k">check:</span> λ₁+λ₂ = ${f(e.l1 + e.l2)} = trace · λ₁λ₂ = ${f(e.l1 * e.l2)} = det` : `<br><br><span class="k">check:</span> real part × 2 = ${f(2 * e.re)} = trace`);
+  };
+  matrixControls(host.querySelector('.mc'), A, (M) => { A = M; draw(); });
+  P.onresize = draw; draw();
+})();
+
+// ------------------------------------------------------------------ step widget helper (s ∈ [0,3])
+function stepper(host, draw) {
+  const s = host.querySelector('.s'); let stop = null;
+  const btns = [...host.querySelectorAll('[data-s]')];
+  const mark = () => btns.forEach((b) => b.classList.toggle('on', Math.abs(parseFloat(s.value) - b.dataset.s) < 0.02));
+  const go = (to, dur = 900) => { stop?.(); const from = parseFloat(s.value); stop = tween(dur * Math.max(0.3, Math.abs(to - from)), (t) => { s.value = from + (to - from) * ease(t); draw(); mark(); }); };
+  s.addEventListener('input', () => { stop?.(); draw(); mark(); });
+  btns.forEach((b) => b.addEventListener('click', () => go(parseFloat(b.dataset.s))));
+  host.querySelector('.play').addEventListener('click', () => {
+    stop?.(); s.value = 0; draw();
+    let k = 0; const next = () => { if (++k > 3) return; const from = k - 1; stop = tween(1100, (t) => { s.value = from + ease(t); draw(); mark(); }, () => setTimeout(next, 350)); };
+    setTimeout(next, 300);
+  });
+  mark();
+  return () => parseFloat(s.value);
+}
+const piece = (s, mats) => { const k = Math.min(2, Math.floor(s)); return lerp(mats[k], mats[k + 1], s - k); };
+
+// ------------------------------------------------------------------ 4. diagonalization
+(() => {
+  const host = document.getElementById('w4');
+  const P = new Plane(host.querySelector('canvas'));
+  let A = [1.5, 1, 0.5, 1.5];
+  let getS;
+  const draw = () => {
+    const e = eig2(A), r = host.querySelector('.r');
+    P.clear(); P.grid(I, '#191d27');
+    if (!e.real || e.defective) {
+      P.grid(A); P.poly(mapPts(A, circle()), C.ell, 2);
+      r.innerHTML = `A = ${matHTML(A)}<br><span class="badge no">${e.real ? 'only one eigen-direction' : 'complex eigenvalues'}: A can't be diagonalized over the reals</span><br>Pick another preset (Symmetric, Stretch, General).`;
+      return;
+    }
+    const Pm = [e.v1[0], e.v2[0], e.v1[1], e.v2[1]], Pi = inv(Pm), L = [e.l1, 0, 0, e.l2];
+    const stages = [I, Pi, mul(L, Pi), mul(Pm, mul(L, Pi))];
+    const s = getS ? getS() : 0;
+    const M = piece(s, stages);
+    P.grid(M);
+    P.poly(mapPts(M, circle()), C.ell, 2);
+    P.arrow(apply(M, e.v1), C.eig, 3.2, 'v₁'); P.arrow(apply(M, e.v2), C.eig, 3.2, 'v₂');
+    const label = ['start: original plane', '① P⁻¹: eigenvectors become the axes', '② Λ: stretch x by λ₁, y by λ₂', '③ P: back to the original coordinates = A'][Math.round(s)];
+    r.innerHTML = `A = ${matHTML(A)} = P·Λ·P⁻¹<br>P = ${matHTML(Pm)}  Λ = ${matHTML(L)}<br><br><b>${label}</b>`;
+  };
+  matrixControls(host.querySelector('.mc'), A, (M) => { A = M; draw(); }, ['Symmetric', 'Stretch', 'General', 'Shear', 'Rotation', 'Flip']);
+  getS = stepper(host, draw);
+  P.onresize = draw; draw();
+})();
+
+// ------------------------------------------------------------------ 5. power iteration
+(() => {
+  const host = document.getElementById('w5');
+  const P = new Plane(host.querySelector('canvas'), 1.6);
+  let A = [1.2, 0.6, 0.4, 0.9], pts = [], iter = 0, running = null;
+  const reset = () => { pts = Array.from({ length: 60 }, () => { const th = Math.random() * 2 * Math.PI; return [Math.cos(th), Math.sin(th)]; }); iter = 0; draw(); };
+  const draw = () => {
+    P.clear(); P.grid(I, '#191d27', 3);
+    const e = eig2(A);
+    let dom = null;
+    if (e.real) { dom = e.v1; P.line([-dom[0] * 9, -dom[1] * 9], [dom[0] * 9, dom[1] * 9], C.eig, 2, [6, 6]); }
+    for (const p of pts) P.arrow(p, 'rgba(96,165,250,.75)', 1.6);
+    let align = '';
+    if (dom) {
+      const avg = pts.reduce((acc, p) => acc + Math.abs(p[0] * dom[0] + p[1] * dom[1]), 0) / pts.length;
+      align = `<span class="k">avg |cos(angle to v₁)|</span> = ${f(avg, 3)}${avg > 0.999 ? '  <span class="badge yes">converged</span>' : ''}`;
+    }
+    host.querySelector('.r').innerHTML = `A = ${matHTML(A)}   <span class="k">steps</span> = ${iter}<br>${eigReadout(A)}<br>${align}`
+      + (e.real && Math.abs(Math.abs(e.l1) - Math.abs(e.l2)) < 1e-3 ? '<br><span class="badge no">|λ₁| = |λ₂|: no single winner</span>' : '')
+      + (!e.real ? '<br><span class="badge no">complex: the cloud keeps spinning</span>' : '');
+  };
+  const step = () => {
+    const from = pts.map((p) => p.slice()), to = pts.map((p) => unit(apply(A, p)));
+    iter++;
+    return new Promise((res) => tween(420, (t) => { const k = ease(t); pts = from.map((p, i) => unit([p[0] + (to[i][0] - p[0]) * k, p[1] + (to[i][1] - p[1]) * k])); draw(); }, res));
+  };
+  matrixControls(host.querySelector('.mc'), A, (M) => { A = M; draw(); }, ['General', 'Symmetric', 'Stretch', 'Rotation', 'Reflection']);
+  host.querySelector('.step').addEventListener('click', step);
+  host.querySelector('.reset').addEventListener('click', () => { running = false; reset(); });
+  host.querySelector('.run').addEventListener('click', async (ev) => {
+    if (running) { running = false; return; }
+    running = true; ev.target.textContent = '■ Stop';
+    for (let k = 0; k < 25 && running; k++) await step();
+    running = false; ev.target.textContent = '▶ Run';
+  });
+  P.onresize = draw; reset();
+})();
+
+// ------------------------------------------------------------------ 7. circle → ellipse (two panes)
+(() => {
+  const host = document.getElementById('w7');
+  const Pin = new Plane(host.querySelector('.in'), 2.2), Pout = new Plane(host.querySelector('.out'), 3.4);
+  let A = [1.5, 1.2, 0.2, 0.8], ang = 1.1;
+  const cmp = host.querySelector('.cmp');
+  Pin.handles.push({ get: () => [Math.cos(ang), Math.sin(ang)], set: (p) => { ang = Math.atan2(p[1], p[0]); draw(); } });
+  const draw = () => {
+    const S = svd2(A), x = [Math.cos(ang), Math.sin(ang)], Ax = apply(A, x);
+    Pin.clear(); Pin.grid(I);
+    Pin.poly(circle(), C.ell, 2);
+    Pin.arrow(S.v1, C.v, 3, 'v₁'); Pin.arrow(S.v2, C.v, 3, 'v₂');
+    Pin.arrow(x, C.av, 2.4, 'x'); Pin.dot(x, C.av, 6);
+    Pout.clear(); Pout.grid(I, '#191d27'); Pout.grid(A);
+    Pout.poly(mapPts(A, circle()), C.ell, 2.2, 'rgba(34,211,238,.07)');
+    Pout.arrow([S.u1[0] * S.s1, S.u1[1] * S.s1], C.u, 3, 'σ₁u₁'); Pout.arrow([S.u2[0] * S.s2, S.u2[1] * S.s2], C.u, 3, 'σ₂u₂');
+    Pout.arrow(Ax, C.av, 2.4, 'Ax');
+    if (cmp.checked) { eigenLines(Pin, A); eigenLines(Pout, A); }
+    host.querySelector('.r').innerHTML = `A = ${matHTML(A)}<br><span class="k">σ₁</span> = ${f(S.s1)}  <span class="k">σ₂</span> = ${f(S.s2)}<br>`
+      + `<span class="k">|Ax|</span> = ${f(norm(Ax))}  ∈ [${f(S.s2)}, ${f(S.s1)}]<br>`
+      + `<span class="k">v₁·v₂</span> = ${f(S.v1[0] * S.v2[0] + S.v1[1] * S.v2[1])}  <span class="k">u₁·u₂</span> = ${f(S.u1[0] * S.u2[0] + S.u1[1] * S.u2[1])}  (perpendicular)`
+      + (cmp.checked ? `<br><br>${eigReadout(A)}` : '');
+  };
+  matrixControls(host.querySelector('.mc'), A, (M) => { A = M; draw(); });
+  cmp.addEventListener('change', draw);
+  Pin.onresize = Pout.onresize = draw; draw();
+})();
+
+// ------------------------------------------------------------------ 8. rotate · stretch · rotate
+(() => {
+  const host = document.getElementById('w8');
+  const P = new Plane(host.querySelector('canvas'), 3.4);
+  let A = [1.5, 1.2, 0.2, 0.8], getS;
+  const face = (() => {
+    const out = [], ring = (cx, cy, r, n = 40) => Array.from({ length: n }, (_, k) => [cx + r * Math.cos(k / n * 2 * Math.PI), cy + r * Math.sin(k / n * 2 * Math.PI)]);
+    return { head: ring(0, 0, 1), eyeL: ring(-0.35, 0.3, 0.12, 16), eyeR: ring(0.35, 0.3, 0.12, 16),
+      smile: Array.from({ length: 20 }, (_, k) => { const t = Math.PI * (1.15 + 0.7 * k / 19); return [0.55 * Math.cos(t), 0.55 * Math.sin(t) - 0.05]; }) };
+  })();
+  const draw = () => {
+    const S = svd2(A), s = getS ? getS() : 0;
+    // angles: Vᵀ rotates by -angV; Σ = diag(s1, s2signed); U rotates by angU
+    let M;
+    if (s <= 1) M = rot(-S.angV * s);
+    else if (s <= 2) M = mul([1 + (S.s1 - 1) * (s - 1), 0, 0, 1 + (S.s2signed - 1) * (s - 1)], rot(-S.angV));
+    else M = mul(rot(S.angU * (s - 2)), mul([S.s1, 0, 0, S.s2signed], rot(-S.angV)));
+    P.clear(); P.grid(I, '#191d27'); P.grid(M);
+    P.poly(mapPts(M, face.head), C.ell, 2.2, 'rgba(34,211,238,.08)');
+    P.poly(mapPts(M, face.eyeL), null, 0, C.ell); P.poly(mapPts(M, face.eyeR), null, 0, C.ell);
+    P.poly(mapPts(M, face.smile), C.ell, 2.2, null, false);
+    P.arrow(apply(M, S.v1), C.v, 3, 'v₁'); P.arrow(apply(M, S.v2), C.v, 3, 'v₂');
+    if (s > 2.98) { P.arrow([S.u1[0] * S.s1, S.u1[1] * S.s1], C.u, 1.6); P.arrow([S.u2[0] * S.s2, S.u2[1] * S.s2], C.u, 1.6); }
+    const label = ['start', `① Vᵀ: rotate by ${f(-S.angV * 180 / Math.PI, 0)}° so v₁, v₂ lie on the axes`, `② Σ: stretch x by σ₁ = ${f(S.s1)}, y by ${S.s2signed < 0 ? '−' : ''}σ₂ = ${f(S.s2signed)}${S.s2signed < 0 ? ' (flip)' : ''}`, `③ U: rotate by ${f(S.angU * 180 / Math.PI, 0)}° onto u₁, u₂. Done: this is A`][Math.round(s)];
+    const Sig = [S.s1, 0, 0, S.s2signed];
+    host.querySelector('.r').innerHTML = `A = ${matHTML(A)}<br>U = ${matHTML(S.U)}  Σ = ${matHTML(Sig)}  Vᵀ = ${matHTML(T(S.V))}<br><span class="k">check UΣVᵀ</span> = ${matHTML(mul(S.U, mul(Sig, T(S.V))))}<br><br><b>${label}</b>`;
+  };
+  matrixControls(host.querySelector('.mc'), A, (M) => { A = M; draw(); });
+  getS = stepper(host, draw);
+  P.onresize = draw; draw();
+})();
+
+// ------------------------------------------------------------------ 9. AᵀA connection (numbers)
+(() => {
+  const host = document.getElementById('w9');
+  let A = [1.5, 1.2, 0.2, 0.8];
+  const draw = () => {
+    const AtA = mul(T(A), A), e = eig2(AtA), S = svd2(A);
+    const lam = [Math.max(e.l1, e.l2), Math.min(e.l1, e.l2)];
+    const ev = eig2(A);
+    host.querySelector('.r').innerHTML = `A = ${matHTML(A)}   AᵀA = ${matHTML(AtA)}<br><br>`
+      + `<span class="k">eigenvalues of AᵀA</span>: ${f(lam[0], 3)}, ${f(lam[1], 3)}<br>`
+      + `<span class="k">√ of those</span>: ${f(Math.sqrt(Math.max(0, lam[0])), 3)}, ${f(Math.sqrt(Math.max(0, lam[1])), 3)}<br>`
+      + `<span class="k">singular values σ</span>: ${f(S.s1, 3)}, ${f(S.s2, 3)}  <span class="badge yes">match</span><br><br>`
+      + `<span class="k">eigenvectors of AᵀA</span>: (${f(e.v1[0])}, ${f(e.v1[1])}), (${f(e.v2[0])}, ${f(e.v2[1])})<br>`
+      + `<span class="k">right singular vectors v</span>: (${f(S.v1[0])}, ${f(S.v1[1])}), (${f(S.v2[0])}, ${f(S.v2[1])})  <span class="muted">(same lines; sign may differ)</span><br><br>`
+      + `<span class="k">eigenvalues of A itself</span>: ${ev.real ? `${f(ev.l1)}, ${f(ev.l2)}` : `${f(ev.re)} ± ${f(ev.im)}i`} <span class="muted">(generally different from σ)</span>`;
+  };
+  matrixControls(host.querySelector('.mc'), A, (M) => { A = M; draw(); });
+  draw();
+})();
+
+// ------------------------------------------------------------------ 10. image compression
+(() => {
+  const host = document.getElementById('w10');
+  const N = 96;
+  const orig = host.querySelector('.orig'), approx = host.querySelector('.approx'), spec = host.querySelector('.spectrum');
+  const kIn = host.querySelector('.k'), kOut = host.querySelector('.kout');
+  let img = null, S = null, drawing = false;
+  const defaultImage = () => {
+    const c = document.createElement('canvas'); c.width = c.height = N; const g = c.getContext('2d');
+    const grad = g.createLinearGradient(0, 0, N, N); grad.addColorStop(0, '#222'); grad.addColorStop(1, '#bbb');
+    g.fillStyle = grad; g.fillRect(0, 0, N, N);
+    g.fillStyle = '#fff'; g.beginPath(); g.arc(30, 30, 18, 0, 7); g.fill();
+    g.strokeStyle = '#000'; g.lineWidth = 3; for (let x = 52; x < 92; x += 7) { g.beginPath(); g.moveTo(x, 8); g.lineTo(x, 48); g.stroke(); }
+    g.fillStyle = '#111'; g.font = 'bold 40px Georgia, serif'; g.textAlign = 'center'; g.fillText('λσ', 48, 88);
+    g.fillStyle = '#fff'; g.beginPath(); g.moveTo(8, 58); g.lineTo(28, 92); g.lineTo(2, 92); g.fill();
+    return toGray(g.getImageData(0, 0, N, N));
+  };
+  function toGray(id) { return Array.from({ length: N }, (_, i) => Float64Array.from({ length: N }, (_, j) => { const p = (i * N + j) * 4; return (0.299 * id.data[p] + 0.587 * id.data[p + 1] + 0.114 * id.data[p + 2]) / 255; })); }
+  function paint(cv, rows) {
+    const g = cv.getContext('2d'), id = g.createImageData(N, N);
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) { const v = Math.max(0, Math.min(255, Math.round(rows[i][j] * 255))), p = (i * N + j) * 4; id.data[p] = id.data[p + 1] = id.data[p + 2] = v; id.data[p + 3] = 255; }
+    g.putImageData(id, 0, 0);
+  }
+  function recompute() { S = svd(img); update(); }
+  function update() {
+    const k = parseInt(kIn.value, 10);
+    kOut.textContent = k;
+    paint(approx, lowRank(S, k));
+    host.querySelector('.cap2').textContent = `Rank ${k} approximation`;
+    const total = S.s.reduce((a, s) => a + s * s, 0) || 1;
+    const kept = S.s.slice(0, k).reduce((a, s) => a + s * s, 0);
+    const store = k * (2 * N + 1), full = N * N;
+    host.querySelector('.r').innerHTML = `<span class="k">energy kept</span> (Σσᵢ² of first k / total) = ${(100 * kept / total).toFixed(1)}%<br>`
+      + `<span class="k">numbers stored</span>: k·(m+n+1) = ${store} vs m·n = ${full}  → ${(100 * store / full).toFixed(0)}% ${store < full ? '' : '(no saving past k ≈ 48)'}<br>`
+      + `<span class="k">σ₁…σ₅</span> = ${S.s.slice(0, 5).map((s) => s.toFixed(2)).join(', ')} …`;
+    // spectrum
+    const g = spec.getContext('2d'), W = spec.width, H = spec.height; g.clearRect(0, 0, W, H);
+    const max = S.s[0] || 1, bw = W / N;
+    let cum = 0; g.beginPath();
+    S.s.forEach((s, i) => {
+      g.fillStyle = i < k ? C.accent : '#3a4152';
+      const h = Math.sqrt(s / max) * (H - 30); g.fillRect(i * bw + 1, H - h - 4, bw - 2, h);
+      cum += s * s; const y = H - 4 - (cum / total) * (H - 30); i ? g.lineTo(i * bw + bw / 2, y) : g.moveTo(bw / 2, y);
+    });
+    g.strokeStyle = C.ell; g.lineWidth = 3; g.stroke();
+    g.fillStyle = C.muted; g.font = '22px -apple-system, sans-serif'; g.fillText('singular values (√-scaled bars) · cumulative energy (line)', 10, 24);
+  }
+  // drawing
+  const toCell = (e) => { const r = orig.getBoundingClientRect(); return [Math.floor((e.clientY - r.top) / r.height * N), Math.floor((e.clientX - r.left) / r.width * N)]; };
+  const brush = (e) => { const [i0, j0] = toCell(e); for (let i = i0 - 2; i <= i0 + 2; i++) for (let j = j0 - 2; j <= j0 + 2; j++) if (i >= 0 && j >= 0 && i < N && j < N && (i - i0) ** 2 + (j - j0) ** 2 <= 5) img[i][j] = 1; paint(orig, img); };
+  let drawMode = false;
+  orig.addEventListener('pointerdown', (e) => { if (!drawMode) return; drawing = true; orig.setPointerCapture(e.pointerId); brush(e); });
+  orig.addEventListener('pointermove', (e) => { if (drawing) brush(e); });
+  orig.addEventListener('pointerup', () => { if (drawing) { drawing = false; recompute(); } });
+  host.querySelector('.draw').addEventListener('click', (e) => { drawMode = !drawMode; e.target.classList.toggle('primary', drawMode); orig.style.cursor = drawMode ? 'crosshair' : 'default'; });
+  host.querySelector('.clear').addEventListener('click', () => { img = Array.from({ length: N }, () => new Float64Array(N)); paint(orig, img); recompute(); });
+  host.querySelector('.reset').addEventListener('click', () => { img = defaultImage(); paint(orig, img); recompute(); });
+  kIn.addEventListener('input', update);
+  img = defaultImage(); paint(orig, img); recompute();
+})();
+
+// ------------------------------------------------------------------ toc highlight
+const links = [...document.querySelectorAll('nav.toc a')];
+const io = new IntersectionObserver((es) => es.forEach((en) => { if (en.isIntersecting) links.forEach((a) => a.classList.toggle('on', a.getAttribute('href') === `#${en.target.id}`)); }), { rootMargin: '-40% 0px -55% 0px' });
+document.querySelectorAll('main section').forEach((s) => io.observe(s));
+})();
+</script>
+</body>
+</html>

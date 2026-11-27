@@ -1,3 +1,6 @@
 resources/*
 node_modules/*
 public/*
+
+# over GitHub's 100 MB file limit (old animations no longer used by any post)
+static/files/linalg/System_Equations.gif
