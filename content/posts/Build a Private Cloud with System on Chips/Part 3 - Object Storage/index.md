@@ -200,4 +200,4 @@ With the servers spread out, MinIO's erasure coding can carry more of the redund
 kubectl -n longhorn-system patch volumes.longhorn.io <volume> --type merge -p '{"spec":{"numberOfReplicas":2}}'
 ```
 
-Longhorn kept the surplus third replica running until I deleted it myself, one per volume. Each byte now costs 3 times its size in raw disk instead of 4.5. The longhorn-efs StorageClass still says 3 replicas, so new MinIO volumes need the same change.
+Longhorn kept the surplus third replica running until I deleted it myself, one per volume. Each byte now costs 3 times its size in raw disk instead of 4.5. To make it the default for new MinIO volumes, I also set `numberOfReplicas` to 2 in the longhorn-efs StorageClass. Kubernetes doesn't allow a StorageClass's parameters to change in place, so that means deleting the class and re-creating it with the new value; volumes that already exist keep their own replica count.
