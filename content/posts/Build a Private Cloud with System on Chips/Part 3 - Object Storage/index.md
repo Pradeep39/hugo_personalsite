@@ -168,3 +168,36 @@ TLS certificates are the industry standard. However, the industry continues to u
 
 ***
 
+### Addendum: Spread the MinIO servers across nodes for high availability
+
+Almost two years in, I found all six MinIO servers running on one Raspberry Pi, worker04. Nothing in the tenant told Kubernetes to keep them apart, and without resource requests the scheduler saw them as weightless. Erasure coding protected the drives, but one node failure would have taken down the whole object store, and this website with it.
+
+The fix is two additions to the tenant's pool: a required pod anti-affinity rule, so that no two servers share a node, and resource requests, so that the scheduler accounts for MinIO.
+
+```
+pools:
+  - name: pool-0
+    servers: 6
+    volumesPerServer: 2
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - labelSelector:
+              matchLabels:
+                v1.min.io/tenant: myminio
+            topologyKey: kubernetes.io/hostname
+    resources:
+      requests:
+        cpu: 250m
+        memory: 1Gi
+```
+
+Add both blocks to your pool in Values.yaml and run `helm upgrade`. The operator replaces the pods one at a time, which leaves exactly one server on each worker. With 12 drives and a parity of 4, the object store now survives the loss of two Raspberry Pis. Expect a short outage while the pods move, though: my site was unreachable for about three minutes, so pick a quiet moment.
+
+With the servers spread out, MinIO's erasure coding can carry more of the redundancy, so I lowered Longhorn from 3 replicas to 2 on the 12 MinIO volumes. It's an online change:
+
+```
+kubectl -n longhorn-system patch volumes.longhorn.io <volume> --type merge -p '{"spec":{"numberOfReplicas":2}}'
+```
+
+Longhorn kept the surplus third replica running until I deleted it myself, one per volume. Each byte now costs 3 times its size in raw disk instead of 4.5. The longhorn-efs StorageClass still says 3 replicas, so new MinIO volumes need the same change.
