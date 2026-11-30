@@ -2,7 +2,7 @@
 title: "Part 4 - Replace Ingress-Nginx with Envoy Gateway and the Gateway API"
 date: 2026-11-29
 description: Build a personal private cloud with palm sized system on chips (SoCs)
-draft: true
+draft: false
 menu:
   sidebar:
     name: Part 4 - Gateway API
