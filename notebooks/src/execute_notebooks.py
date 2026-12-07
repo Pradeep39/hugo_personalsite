@@ -5,8 +5,8 @@
 # Each notebook runs top to bottom in a fresh python3 kernel. Right after the setup cell, an unsaved cell sets
 # param = paramQuick, so video scenes render at 480p15: enough to prove every cell runs, and fast on a Pi.
 # Every embedded video output (data:video/mp4) is then replaced by a <video> player pointing at the 1080p60
-# copy already published on the blog (published.txt maps scene -> file). Stills ($paramStill, -qh as written)
-# and printed output stay as executed. The notebook source is not changed; the file is overwritten in place.
+# copy already published on the blog (published.txt maps scene -> file); it autoplays, muted and looping.
+# Stills ($paramStill, -qh as written) and printed output stay as executed. The notebook source is not changed; the file is overwritten in place.
 import json
 import re
 import sys
@@ -23,7 +23,7 @@ for line in open(sys.argv[1]):
 
 
 def video_output(url, scene):
-    html = (f'<video src="{url}" controls loop muted playsinline preload="metadata" style="max-width: 100%;"></video>'
+    html = (f'<video src="{url}" controls autoplay loop muted playsinline preload="metadata" style="max-width: 100%;"></video>'
             f'<p style="font-size: 0.85em; opacity: 0.7;">{scene}: the 1080p60 render published on '
             f'<a href="https://pradeepr.cloud">pradeepr.cloud</a> (run the cell to render it yourself)</p>')
     return nbformat.v4.new_output("display_data", data={"text/html": html, "text/plain": f"<video {url}>"})
