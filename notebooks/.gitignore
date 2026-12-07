@@ -1,0 +1,5 @@
+# downloaded datasets (MovieLens may not be redistributed), Manim build output and rendered media
+data/
+build/
+out/
+__pycache__/
