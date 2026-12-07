@@ -16,7 +16,9 @@ categories: ["Basic"]
 
 The word *eigen* is German for "own" or "characteristic". The idea is older than the word: in the 1750s Euler and Lagrange, studying how rigid bodies spin, discovered that every body has special *principal axes* about which it rotates without wobbling. Cauchy turned this into algebra in 1829 with the characteristic equation, and in 1904 David Hilbert gave the objects their modern names: eigenvalues and eigenvectors. Their more general cousin, the Singular Value Decomposition, was discovered independently by Eugenio Beltrami (1873) and Camille Jordan (1874), and it became the workhorse of numerical computing after Gene Golub and William Kahan found a stable way to compute it in 1965. Today it sits underneath principal component analysis, recommender systems, image compression and the low-rank adapters used to fine-tune large language models.
 
-In the first post of this series we saw a matrix as a transformation of space. In this post we ask a simple question about that transformation, *which directions does it leave alone?*, and follow the answer all the way to a decomposition that works for every matrix.
+In the [previous post on least squares]({{< relref "posts/Math Foundations for AI/Linear Algebra/Least Squares Approximation for Linear Regression/index.md" >}}) we met the matrices real data produces: rectangular and far from symmetric, with one row per observation and one column per feature. Multiplying by the transpose made them workable: $A^{\mathsf T}A$ (or $AA^{\mathsf T}$ for a wide matrix) is square and symmetric, and when it is invertible it gives the pseudoinverse. A symmetric matrix mirrors itself across its main diagonal: the entry in row $i$, column $j$ equals the entry in row $j$, column $i$, so it equals its own transpose. $A^{\mathsf T}A$ always has this symmetry, because its $(i, j)$ entry is the dot product of columns $i$ and $j$ of $A$, and a dot product gives the same answer in either order. We ended with the case where it isn't, rank-deficient data, which needs the Singular Value Decomposition.
+
+To get there, we go back to the picture from the first post of this series, a matrix as a transformation of space, and ask a simple question about it: *which directions does it leave alone?* The answer, eigenvectors, is especially well behaved for symmetric matrices like $A^{\mathsf T}A$, and following it leads to a decomposition that works for every matrix, rectangular ones included.
 
 ### Eigenvectors: the directions that stay on their line
 
@@ -46,11 +48,11 @@ Not every matrix cooperates. A rotation turns *every* direction, so it has no re
 
 ### Diagonalization: change basis, stretch, change back
 
-When a matrix has a full set of eigenvectors, they make the perfect coordinate system for it. A full set means enough independent eigenvectors, pointing in genuinely different directions, to serve as the axes of a coordinate system: two for a 2×2 matrix, $n$ for an $n \times n$ one. Our $A$ qualifies with $(1, 1)$ and $(-1, 1)$, but the shear $\begin{bmatrix} 1 & 1 \\\\ 0 & 1 \end{bmatrix}$ from the previous section doesn't: its only eigenvector line is $(1, 0)$, and one line can't span the plane. Put the eigenvectors in the columns of $P$ and the eigenvalues on the diagonal of $\Lambda$ (capital lambda). An eigenvector can have any length, since any multiple of $(1, 1)$ is still an eigenvector with $\lambda = 3$, so we first scale each one to length 1. Both $(1, 1)$ and $(-1, 1)$ have length $\sqrt{1^2 + 1^2} = \sqrt{2}$, hence the $\frac{1}{\sqrt{2}}$ in front of $P$:
+When a matrix has a full set of eigenvectors, they make the perfect coordinate system for it. A full set means enough independent eigenvectors, pointing in genuinely different directions, to serve as the axes of a coordinate system: two for a 2×2 matrix, $n$ for an $n \times n$ one. Our $A$ qualifies with $(1, 1)$ and $(-1, 1)$, but the shear $\begin{bmatrix} 1 & 1 \\\\ 0 & 1 \end{bmatrix}$ from the previous section doesn't: its only eigenvector line is $(1, 0)$, and one line can't span the plane. Put the eigenvectors in the columns of $P$ and the eigenvalues on the diagonal of $\Lambda$ (capital lambda). An eigenvector can have any length, since any multiple of $(1, 1)$ is still an eigenvector with $\lambda = 3$, so we first scale each one to length 1. Both $(1, 1)$ and $(-1, 1)$ have length $\sqrt{1^2 + 1^2} = \sqrt{2}$, hence the $\frac{1}{\sqrt{2}}$ in every entry of $P$ (and of $P^{-1}$):
 
-$$\underbrace{\begin{bmatrix} 2 & 1 \\\\ 1 & 2 \end{bmatrix}}\_{A} = \underbrace{\frac{1}{\sqrt{2}}\begin{bmatrix} 1 & -1 \\\\ 1 & 1 \end{bmatrix}}\_{P} \cdot \underbrace{\begin{bmatrix} 3 & 0 \\\\ 0 & 1 \end{bmatrix}}\_{\Lambda} \cdot \underbrace{\frac{1}{\sqrt{2}}\begin{bmatrix} 1 & 1 \\\\ -1 & 1 \end{bmatrix}}\_{P^{-1}}$$
+$$\underbrace{\begin{bmatrix} 2 & 1 \\\\ 1 & 2 \end{bmatrix}}\_{A} = \underbrace{\begin{bmatrix} \tfrac{1}{\sqrt{2}} & -\tfrac{1}{\sqrt{2}} \\\\ \tfrac{1}{\sqrt{2}} & \tfrac{1}{\sqrt{2}} \end{bmatrix}}\_{P} \cdot \underbrace{\begin{bmatrix} 3 & 0 \\\\ 0 & 1 \end{bmatrix}}\_{\Lambda} \cdot \underbrace{\begin{bmatrix} \tfrac{1}{\sqrt{2}} & \tfrac{1}{\sqrt{2}} \\\\ -\tfrac{1}{\sqrt{2}} & \tfrac{1}{\sqrt{2}} \end{bmatrix}}\_{P^{-1}}$$
 
-Here I write the second eigenvector as $(-1, 1)$, the same line as $(1, -1)$ pointing the other way, so that $P$ is a pure 45° rotation. Unit-length, perpendicular columns are what make it a rotation: without the $\frac{1}{\sqrt{2}}$, $P$ would also stretch everything by $\sqrt{2}$, and its inverse would need a matching factor of $\frac{1}{2}$ (the factorization still holds, it is just less clean). Undoing a rotation is just rotating back, and for a rotation that is the same as flipping the matrix over its diagonal, so $P^{-1} = P^{\mathsf T}$, a 45° turn clockwise. Multiply the three matrices on the right and you get $A$ back.
+Here I write the second eigenvector as $(-1, 1)$, the same line as $(1, -1)$ pointing the other way, so that $P$ is a pure 45° rotation. Unit-length, perpendicular columns are what make it a rotation: without the $\frac{1}{\sqrt{2}}$, $P$ would also stretch everything by $\sqrt{2}$, so its inverse would have to shrink by $\frac{1}{\sqrt{2}}$ on top of rotating back: $\frac{1}{2}\begin{bmatrix} 1 & 1 \\\\ -1 & 1 \end{bmatrix}$ instead of $P^{\mathsf T}$ (the factorization still holds, it is just less clean). Undoing a rotation is just rotating back, and for a rotation that is the same as flipping the matrix over its diagonal, so $P^{-1} = P^{\mathsf T}$, a 45° turn clockwise. Multiply the three matrices on the right and you get $A$ back.
 
 Why read it right to left? A matrix acts on the vector to its right, so in $A\vec{x} = P\\,\Lambda\\,P^{-1}\vec{x}$ the matrix next to $\vec{x}$ goes first: $A\vec{x} = P\big(\Lambda\\,(P^{-1}\vec{x})\big)$, just like $f(g(x))$ applies $g$ before $f$. So $P^{-1}$ acts first and re-expresses everything in eigen-coordinates (the eigenvectors land on the axes; for example $P^{-1}$ sends the eigenvector $(1, 1)/\sqrt{2}$ to $(1, 0)$), then $\Lambda$ simply stretches each axis by its eigenvalue, and $P$ takes us back. A transformation that skews the grid is secretly just two stretches viewed in the right coordinates. In the animation below, $A$ first acts on its own and leaves a dashed outline, then the three steps rebuild the same move and land exactly on that outline.
 
@@ -70,7 +72,7 @@ Every matrix turns the unit circle into an ellipse. An ellipse has two perpendic
 
 $$A\vec{v}_1 = \sigma_1\vec{u}_1, \qquad A\vec{v}_2 = \sigma_2\vec{u}_2, \qquad \vec{v}_1 \perp \vec{v}_2,\ \ \vec{u}_1 \perp \vec{u}_2$$
 
-The lengths $\sigma_1 \ge \sigma_2 \ge 0$ are the **singular values**: the most and the least the matrix stretches any unit vector. Here is the non-symmetric matrix $A = \begin{bmatrix} 1.5 & 1.2 \\\\ 0.2 & 0.8 \end{bmatrix}$ with $\sigma_1 = 2.04$ and $\sigma_2 = 0.47$:
+The lengths $\sigma_1 \ge \sigma_2 \ge 0$ are the **singular values**: the most and the least the matrix stretches any unit vector. Here is the non-symmetric matrix $A = \begin{bmatrix} 4 & 1 \\\\ 0 & 3 \end{bmatrix}$ with $\sigma_1 = 3\sqrt{2} \approx 4.24$ and $\sigma_2 = 2\sqrt{2} \approx 2.83$:
 
 <video src='/mysite/public/files/linalg/SVD_CircleToEllipse.mp4' width=100% height=auto controls autoplay muted playsinline loop></video>
 
@@ -90,7 +92,7 @@ $$A^{\mathsf T}A = V\Sigma^{\mathsf T}U^{\mathsf T}\\,U\Sigma V^{\mathsf T} = V\
 
 since $U^{\mathsf T}U = I$ for a rotation. That is an eigen-decomposition! The right singular vectors are the **eigenvectors of $A^{\mathsf T}A$** and the singular values are the **square roots of its eigenvalues**. Because $A^{\mathsf T}A$ is symmetric, its eigenvectors are always real and perpendicular, which are exactly the guarantees plain eigen-decomposition was missing. For our example:
 
-$$A^{\mathsf T}A = \begin{bmatrix} 2.29 & 1.96 \\\\ 1.96 & 2.08 \end{bmatrix}, \quad \lambda = 4.15,\ 0.22 \quad\Longrightarrow\quad \sigma = \sqrt{4.15},\ \sqrt{0.22} = 2.04,\ 0.47$$
+$$A^{\mathsf T}A = \begin{bmatrix} 16 & 4 \\\\ 4 & 10 \end{bmatrix}, \quad \lambda^2 - 26\lambda + 144 = (\lambda - 18)(\lambda - 8) = 0 \quad\Longrightarrow\quad \sigma = \sqrt{18},\ \sqrt{8} = 3\sqrt{2},\ 2\sqrt{2}$$
 
 ### Back to least squares: the pseudoinverse for any matrix
 
@@ -117,6 +119,33 @@ Singular values usually fall off quickly, so the first few layers carry most of 
 <video src='/mysite/public/files/linalg/SVD_LowRankApproximation.mp4' width=100% height=auto controls autoplay muted playsinline loop></video>
 
 This one idea is image compression, noise removal, recommendation systems (a user × movie matrix is approximately low rank) and principal component analysis. It is also why LoRA can fine-tune a large language model by learning only a low-rank update to its weight matrices.
+
+### Application: recommendations with collaborative filtering
+
+A movie recommender starts from a ratings matrix $R$: one row per user, one column per movie, and a star rating wherever a user rated a movie. In the [MovieLens 100K](https://grouplens.org/datasets/movielens/100k/) dataset from GroupLens, $R$ is $943 \times 1682$, and only about 5% of its entries are filled. That's the matrix real data produces: rectangular, non-symmetric and mostly empty. The idea behind collaborative filtering is the low-rank one above: people's tastes vary along a few hidden directions (action or drama, light or dark, old or new), so $R$ should be close to a product of two thin matrices,
+
+$$R \approx P\\,Q^{\mathsf T}$$
+
+with a $k$-dimensional *factor vector* $\vec p_u$ for each user and $\vec q_i$ for each movie, and a predicted rating $\vec p_u \cdot \vec q_i$.
+
+The SVD would give the best such product, but it needs every entry, and 95% are missing. **Alternating least squares (ALS)** fits $P$ and $Q$ to the observed ratings only. Fix $Q$, and each user's $\vec p_u$ becomes an ordinary least squares problem, solved with the normal equations from the [previous post on least squares]({{< relref "posts/Math Foundations for AI/Linear Algebra/Least Squares Approximation for Linear Regression/index.md" >}}), with a small penalty $\lambda$ that keeps the factors from overfitting:
+
+$$\big(Q_u^{\mathsf T}Q_u + \lambda I\big)\\,\vec p_u = Q_u^{\mathsf T}\vec r_u$$
+
+Here $Q_u$ holds the factor vectors of the movies user $u$ rated, and $\vec r_u$ their ratings. Then fix $P$ and solve for each movie the same way, and repeat. Every step is a small, symmetric $k \times k$ system, and each user (or movie) can be solved independently, which is why Spark's `pyspark.ml.recommendation.ALS` scales the same algorithm to millions of users.
+
+On MovieLens 100K, trained on 80,000 ratings and tested on the other 20,000, the error of the predicted rating (RMSE, lower is better) was as follows, with $\lambda$ scaled by each user's or movie's number of ratings, as Spark does:
+
+| Method | Test RMSE |
+|---|---|
+| Predict each movie's average rating | 1.033 |
+| Truncated SVD on the matrix with the blanks filled in | 0.994 |
+| ALS with $k = 10$ factors | 0.958 |
+| ALS on top of per-user and per-movie average offsets | 0.940 |
+
+Nobody told the model about genres, yet the factors find them: the movies whose factor vectors point closest to *Star Wars (1977)* are *The Empire Strikes Back*, *Young Frankenstein*, *Raiders of the Lost Ark*, *Return of the Jedi* and *The Princess Bride*.
+
+*MovieLens data: F. Maxwell Harper and Joseph A. Konstan, "The MovieLens Datasets: History and Context", ACM Transactions on Interactive Intelligent Systems 5(4), 2015.*
 
 ### Conclusion
 

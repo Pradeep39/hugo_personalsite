@@ -1,19 +1,19 @@
 ---
-title: "Part 5 - Close the Ports: Expose Your Private Cloud with a Cloudflare Tunnel"
+title: "Part 6 - Close the Ports: Expose Your Private Cloud with a Cloudflare Tunnel"
 date: 2026-11-29
 description: Build a personal private cloud with palm sized system on chips (SoCs)
 draft: true
 menu:
   sidebar:
-    name: Part 5 - Cloudflare Tunnel
-    identifier: private-cloud-part5
+    name: Part 6 - Cloudflare Tunnel
+    identifier: private-cloud-part6
     parent: private-cloud
-    weight: 18
+    weight: 19
 tags: ["Basic", "Multi-lingual"]
 categories: ["Basic"]
 ---
 
-<!-- EARLY DRAFT (2026-11-29): written before the migration. Every TODO marks a result to measure, a screenshot, or a choice still open. -->
+<!-- EARLY DRAFT (2026-11-29): written before the migration. Placed at the end of the series for now (2026-12-03); may become an addendum to Part 4 instead. Every TODO marks a result to measure, a screenshot, or a choice still open. -->
 
 Since Part 3, my websites have reached the Internet the traditional way: two ports forwarded on my home router, with my home's public IP address in every DNS record. Because my Google Wifi router can only forward ports to a device it knows, the traffic first lands on the control plane node, and a relay there passes it to the Envoy Gateway from Part 4. It works, but the network stays exposed: anything on the Internet can connect to those ports, and automated scanners do, probing every hostname for leaked configuration files within minutes of a new certificate appearing in the public Certificate Transparency logs.
 
@@ -150,4 +150,4 @@ Switch each DNS record to the tunnel: in the Public Hostname settings, Cloudflar
 
 <!-- TODO: optional, Cloudflare Access in front of the admin consoles instead of the oauth2-proxy gate -->
 
-Congratulations! If you have followed along, your private cloud now serves the Internet without a single open port on your router, and your home IP address is no longer in any public record. In the next part of this series, we will stack a higher-value service on this foundation: a notebook platform that gets its compute quotas from Kueue, its storage from Longhorn and its sign-in from GitHub. Keep watching this space!
+Congratulations! If you have followed along, your private cloud now serves the Internet without a single open port on your router, and your home IP address is no longer in any public record. Keep watching this space!

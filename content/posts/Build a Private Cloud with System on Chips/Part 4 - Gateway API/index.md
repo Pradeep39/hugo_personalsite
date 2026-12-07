@@ -289,7 +289,7 @@ Browsers asking for the root of the site still land on the home page, while S3 c
 
 ### Step 6: Protect admin consoles with a SecurityPolicy
 
-My MinIO console sits behind a GitHub sign-in: Ingress-Nginx asked oauth2-proxy about every request through the `auth-url` annotation. Envoy Gateway's **SecurityPolicy** does the same with external authorization, attached to the HTTPRoute it protects. Three details took some digging:
+My MinIO console sits behind the GitHub sign-in from Part 3's addendum (oauth2-proxy and Dex): Ingress-Nginx asked oauth2-proxy about every request through the `auth-url` annotation. Envoy Gateway's **SecurityPolicy** does the same with external authorization, attached to the HTTPRoute it protects. Three details took some digging:
 
 * Envoy treats only a `200` from the authorization service as "allowed", while nginx accepts any 2xx. My oauth2-proxy answered `202`, so I changed its `--upstream` flag from `static://202` to `static://200`.
 * Envoy sends only a handful of headers to an HTTP authorization service by default, and the session cookie isn't one of them. Without `headersToExtAuth`, nobody would ever be signed in.
@@ -445,3 +445,48 @@ Finally, remove the two `backup` lines from the HAProxy configuration and reload
 After the Ingresses were gone, all nine certificates were still Ready, with no owner left, and cert-manager renews them through the Gateway from now on.
 
 Congratulations! If you have followed along, your private cloud now routes all its traffic through Envoy and the Gateway API, a maintained, standards-based front door for every website and application you host. In future parts of this series, we will continue building Data and AI applications on top of our private cloud. Keep watching this space!
+
+
+***
+
+### Addendum: Open the Longhorn console behind the GitHub sign-in
+
+The Longhorn UI from Part 2 has no login of its own, and anyone who reaches it can delete volumes, so it should only go public behind the same GitHub sign-in as the MinIO console. With the Gateway in place, adding a site is a short recipe:
+
+1. Add a DNS record: `longhorn.pradeepr.cloud` as a CNAME of `pradeepr.cloud`.
+2. cert-manager Issuers are namespaced, so create a `letsencrypt-prod` Issuer in `longhorn-system` with the same `gatewayHTTPRoute` solver as in Step 8, and a Certificate for the hostname, with a ReferenceGrant so the Gateway can read its Secret.
+3. Add an HTTPS listener for the hostname to the Gateway:
+
+```
+  - name: https-longhorn
+    port: 443
+    protocol: HTTPS
+    hostname: longhorn.pradeepr.cloud
+    tls:
+      certificateRefs:
+      - name: longhorn-pradeepr-cloud-tls
+        namespace: longhorn-system
+```
+
+4. Route the hostname to the UI's Service, `longhorn-frontend`, and attach the sign-in. The UI keeps websockets open for live updates, so it gets the same no-limit request timeout and a long idle timeout (a BackendTrafficPolicy, as in Step 5):
+
+```
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: longhorn-ui
+  namespace: longhorn-system
+spec:
+  parentRefs:
+  - {name: public, namespace: gateway, sectionName: https-longhorn}
+  hostnames: ["longhorn.pradeepr.cloud"]
+  rules:
+  - backendRefs:
+    - {name: longhorn-frontend, port: 80}
+    timeouts:
+      request: 0s
+```
+
+5. Copy the SecurityPolicy from Step 6 into `longhorn-system`, targeting the `longhorn-ui` route, add `longhorn-system` to the ReferenceGrant in the `auth` namespace, and add the `https-longhorn` listener to the return-URL ClientTrafficPolicy.
+
+Let's Encrypt issued the certificate through the Gateway in 38 seconds, and every path on the new host, including the UI's API and websockets, now sends a signed-out visitor to GitHub sign-in first.

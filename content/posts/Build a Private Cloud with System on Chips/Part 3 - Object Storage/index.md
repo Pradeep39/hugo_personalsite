@@ -201,3 +201,40 @@ kubectl -n longhorn-system patch volumes.longhorn.io <volume> --type merge -p '{
 ```
 
 Longhorn kept the surplus third replica running until I deleted it myself, one per volume. Each byte now costs 3 times its size in raw disk instead of 4.5. To make it the default for new MinIO volumes, I also set `numberOfReplicas` to 2 in the longhorn-efs StorageClass. Kubernetes doesn't allow a StorageClass's parameters to change in place, so that means deleting the class and re-creating it with the new value; volumes that already exist keep their own replica count.
+
+
+***
+
+### Addendum: Protect the MinIO console with GitHub sign-in
+
+The MinIO console lives at a public hostname, and anything public gets probed: within minutes of its certificate appearing in the public Certificate Transparency logs, bots were requesting files like `/.env` from it. A password form on the Internet isn't enough, so I put the console behind a GitHub sign-in with two small open-source services in the `auth` namespace:
+
+* **[Dex](https://dexidp.io/)**, an OpenID Connect provider at `auth.pradeepr.cloud/dex`, signs you in with GitHub. A GitHub OAuth App accepts only one callback URL, so Dex is GitHub's only client, and every site on the cluster becomes a client of Dex with its own exact callback.
+* **[oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/)** is the gate. The proxy in front of the console asks it about every request; without a valid session it sends you to Dex, and after sign-in it checks your verified email against an allow list and sets a session cookie for the whole domain, so one sign-in covers every gated site.
+
+The core of Dex's configuration (client secrets come from Kubernetes Secrets):
+
+```
+issuer: https://auth.pradeepr.cloud/dex
+connectors:
+  - type: github
+    id: github
+    config:
+      redirectURI: https://auth.pradeepr.cloud/dex/callback
+staticClients:
+  - id: oauth2-proxy
+    redirectURIs: [https://auth.pradeepr.cloud/oauth2/callback]
+  - id: minio-console
+    redirectURIs: [https://minio.console.pradeepr.cloud/oauth_callback]
+```
+
+Inside the gate, the console's own **Login with SSO** button uses the same Dex. MinIO maps the GitHub username in the `preferred_username` claim to a MinIO policy of the same name, so only an account with a matching policy gets in:
+
+```
+mc idp openid add minio dex display_name="GitHub (via Dex)" \
+  config_url="https://auth.pradeepr.cloud/dex/.well-known/openid-configuration" \
+  client_id="minio-console" client_secret="<secret>" \
+  claim_name="preferred_username" scopes="openid,profile,email" redirect_uri_dynamic="on"
+```
+
+The root login still works on the LAN address. How the proxy in front of the console asks the gate is covered in Part 4, Step 6.
