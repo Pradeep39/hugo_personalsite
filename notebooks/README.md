@@ -2,7 +2,13 @@
 
 Jupyter notebooks behind the posts on [pradeepr.cloud](https://pradeepr.cloud). This folder is the source of truth for them:
 the notebook service at notebooks.pradeepr.cloud copies them from here into each user's `~/blog-notebooks`.
-Hugo ignores this folder, so nothing here is published on the website.
+Hugo ignores this folder, so nothing here is published on the website. Read-only views, with no kernel, are at
+[nbviewer.pradeepr.cloud](https://nbviewer.pradeepr.cloud).
+
+The notebooks are saved with their outputs, from a real top-to-bottom run (`src/execute_notebooks.py`, in the
+`manimcommunity/manim` image). The Manim videos are too big to embed, so each video output is a player for the 1080p60
+render published with its post. The run renders them as 480p drafts only to prove every cell runs. Stills and printed
+results are the run's own.
 
 | Notebook | Post |
 |---|---|
