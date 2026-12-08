@@ -2,7 +2,7 @@
 title: "Part 5 - Stack a Notebook Platform on the Private Cloud with JupyterHub, Kueue and Single Sign-On"
 date: 2026-11-29
 description: Build a personal private cloud with palm sized system on chips (SoCs)
-draft: true
+draft: false
 menu:
   sidebar:
     name: Part 5 - Notebooks with Kueue
@@ -15,7 +15,7 @@ categories: ["Basic"]
 
 The first four parts built a foundation: compute spread across seven Raspberry Pis, distributed block, file and object storage, and a standards-based front door to the Internet with Envoy Gateway. In this part, we will stack a higher-value service on top of it: a notebook platform built on JupyterHub, where each notebook server gets its compute from a Kueue quota, its storage from a Longhorn volume, and its access through GitHub single sign-on.
 
-I use it to run the Manim notebooks behind my linear algebra posts, which need Manim, LaTeX and ffmpeg. The service is private to me, but it is designed the way you would run one for a team: a quota for each user, a shared pool for bursts, and sign-in through a central identity provider.
+I use it to run the Manim notebooks behind my [linear algebra posts]({{< relref "posts/Math Foundations for AI/Linear Algebra/_index.md" >}}), which need Manim, LaTeX and ffmpeg. The service is private to me, but it is designed the way you would run one for a team: a quota for each user, a shared pool for bursts, and sign-in through a central identity provider.
 
 Since Part 4, the cluster has also gained a member that isn't a Pi: a Linux desktop with an NVIDIA RTX 4090 GPU. Joining it took one command, which kubeadm prints on the control plane:
 
