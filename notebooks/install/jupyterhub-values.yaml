@@ -1,0 +1,384 @@
+# JupyterHub (chart 4.4.4, JupyterHub 5.5.4) for notebooks.pradeepr.cloud
+#   helm upgrade --install jupyterhub ./jupyterhub-4.4.4.tgz -n jupyterhub -f jupyterhub-values.yaml
+# Hub in namespace jupyterhub; notebook servers in jupyter-users, admitted by Kueue through one
+# LocalQueue/ClusterQueue per user (see kueue_queues.py).
+
+hub:
+  config:
+    JupyterHub:
+      authenticator_class: generic-oauth
+    # Sign in through Dex (https://auth.pradeepr.cloud/dex), which signs users in with GitHub.
+    # This hub is Dex client "jupyterhub"; its exact callback below is registered in Dex (45-dex.yaml).
+    GenericOAuthenticator:
+      client_id: jupyterhub                    # the client secret comes from OAUTH_CLIENT_SECRET
+      oauth_callback_url: https://notebooks.pradeepr.cloud/hub/oauth_callback
+      authorize_url: https://auth.pradeepr.cloud/dex/auth
+      token_url: https://auth.pradeepr.cloud/dex/token
+      userdata_url: https://auth.pradeepr.cloud/dex/userinfo
+      scope: [openid, profile, email]
+      username_claim: preferred_username       # the GitHub login (lowercased by JupyterHub)
+      login_service: GitHub
+      allowed_users: [pradeep39]
+      admin_users: [pradeep39]
+      # Approving someone = adding their GitHub username at /hub/admin -> Add Users.
+      # Every user in the hub database is allowed, so never leave stale accounts there.
+      allow_existing_users: true
+      custom_403_message: >-
+        This hub is invite-only. Ask Pradeep to approve your GitHub username,
+        then sign in again.
+    KubeSpawner:
+      http_timeout: 300          # a user's very first start installs JupyterHub into ~/.local (~1 min)
+  extraFiles:
+    kueue-queues:
+      mountPath: /usr/local/etc/jupyterhub/kueue/kueue_queues.py
+      stringData: |
+        """Per-user Kueue queues for JupyterHub (used by the hub's pre-spawn/post-auth hooks and the
+        kueue-sync service).
+
+        Every hub user gets
+          * ClusterQueue  jhub-user-<slug>  in cohort "jupyterhub": the user's own guaranteed quota
+            (never lent), able to borrow from the cohort's shared spare pool;
+          * LocalQueue    user-<slug>       in namespace jupyter-users, pointing at that ClusterQueue.
+        Notebook server pods carry kueue.x-k8s.io/queue-name=user-<slug>, so Kueue admits them
+        through the owner's queue.
+
+        ensure() only creates missing queues: quota edits made by hand to an existing ClusterQueue
+        are kept.
+        """
+        import hashlib
+        import logging
+        import re
+
+        from kubernetes_asyncio import client, config
+        from kubernetes_asyncio.client.rest import ApiException
+
+        log = logging.getLogger("kueue-queues")
+
+        GROUP, VERSION = "kueue.x-k8s.io", "v1beta2"
+        USER_NAMESPACE = "jupyter-users"
+        COHORT = "jupyterhub"
+        FLAVOR = "default-flavor"
+        USER_QUOTA = {"cpu": "1", "memory": "2Gi"}  # each user's own guaranteed share
+        MANAGED_BY = {"app.kubernetes.io/managed-by": "jupyterhub-kueue-sync"}
+        USERNAME_ANNOTATION = "hub.jupyter.org/username"
+
+        _api_client = None
+
+
+        def slug(username):
+            """A DNS-1123-safe, unique form of a JupyterHub username."""
+            s = re.sub(r"[^a-z0-9-]+", "-", username.lower()).strip("-")[:40].strip("-")
+            if s != username or not s:  # anything changed: add a hash so different names never collide
+                s = (s or "user") + "-" + hashlib.sha256(username.encode()).hexdigest()[:8]
+            return s
+
+
+        def queue_names(username):
+            s = slug(username)
+            return {"slug": s, "cluster_queue": f"jhub-user-{s}", "local_queue": f"user-{s}"}
+
+
+        async def _custom_api():
+            global _api_client
+            if _api_client is None:
+                config.load_incluster_config()
+                _api_client = client.ApiClient()
+            return client.CustomObjectsApi(_api_client)
+
+
+        def _cluster_queue(username, names):
+            quota = lambda r: {"name": r, "nominalQuota": USER_QUOTA[r], "lendingLimit": "0"}
+            return {
+                "apiVersion": f"{GROUP}/{VERSION}",
+                "kind": "ClusterQueue",
+                "metadata": {
+                    "name": names["cluster_queue"],
+                    "labels": dict(MANAGED_BY),
+                    "annotations": {USERNAME_ANNOTATION: username},
+                },
+                "spec": {
+                    "cohortName": COHORT,
+                    "namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": USER_NAMESPACE}},
+                    "queueingStrategy": "BestEffortFIFO",
+                    "resourceGroups": [{
+                        "coveredResources": ["cpu", "memory"],
+                        "flavors": [{"name": FLAVOR, "resources": [quota("cpu"), quota("memory")]}],
+                    }],
+                    # never evict a running notebook server to make room for someone else
+                    "preemption": {"reclaimWithinCohort": "Never", "withinClusterQueue": "Never",
+                                   "borrowWithinCohort": {"policy": "Never"}},
+                },
+            }
+
+
+        def _local_queue(username, names):
+            return {
+                "apiVersion": f"{GROUP}/{VERSION}",
+                "kind": "LocalQueue",
+                "metadata": {
+                    "name": names["local_queue"],
+                    "namespace": USER_NAMESPACE,
+                    "labels": dict(MANAGED_BY),
+                    "annotations": {USERNAME_ANNOTATION: username},
+                },
+                "spec": {"clusterQueue": names["cluster_queue"]},
+            }
+
+
+        async def ensure(username):
+            """Create the user's ClusterQueue and LocalQueue if they don't exist. Returns the names."""
+            api = await _custom_api()
+            names = queue_names(username)
+            for create in (
+                lambda: api.create_cluster_custom_object(GROUP, VERSION, "clusterqueues", _cluster_queue(username, names)),
+                lambda: api.create_namespaced_custom_object(GROUP, VERSION, USER_NAMESPACE, "localqueues",
+                                                            _local_queue(username, names)),
+            ):
+                try:
+                    await create()
+                    log.info("created queue for %s", username)
+                except ApiException as e:
+                    if e.status != 409:  # 409: already exists
+                        raise
+            return names
+
+
+        async def remove(username):
+            """Delete the queues of a user who no longer exists in the hub."""
+            api = await _custom_api()
+            names = queue_names(username)
+            for delete in (
+                lambda: api.delete_namespaced_custom_object(GROUP, VERSION, USER_NAMESPACE, "localqueues", names["local_queue"]),
+                lambda: api.delete_cluster_custom_object(GROUP, VERSION, "clusterqueues", names["cluster_queue"]),
+            ):
+                try:
+                    await delete()
+                except ApiException as e:
+                    if e.status != 404:
+                        raise
+            log.info("removed queues of deleted user %s", username)
+
+
+        async def reconcile(usernames):
+            """Queues for every current user; queues of users that were deleted are removed."""
+            for name in usernames:
+                await ensure(name)
+            if not usernames:  # never mass-delete on an empty (possibly failed) user listing
+                return
+            api = await _custom_api()
+            selector = ",".join(f"{k}={v}" for k, v in MANAGED_BY.items())
+            existing = await api.list_cluster_custom_object(GROUP, VERSION, "clusterqueues", label_selector=selector)
+            current = set(usernames)
+            for cq in existing.get("items", []):
+                owner = cq["metadata"].get("annotations", {}).get(USERNAME_ANNOTATION)
+                if owner and owner not in current:
+                    await remove(owner)
+
+    kueue-sync:
+      mountPath: /usr/local/etc/jupyterhub/kueue/kueue_sync.py
+      stringData: |
+        """JupyterHub managed service: keep one Kueue LocalQueue + ClusterQueue per hub user.
+
+        Runs inside the hub pod (started by JupyterHub), polls the hub's REST API and reconciles the
+        queues, so a user added from the admin panel or through sign-up gets their queues within
+        seconds, and a deleted user's queues are cleaned up. The hub's pre-spawn hook also calls
+        ensure() synchronously, so a server never starts before its queue exists.
+        """
+        import asyncio
+        import json
+        import logging
+        import os
+
+        from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+
+        import kueue_queues
+
+        logging.basicConfig(level=logging.INFO, format="[kueue-sync %(asctime)s] %(message)s")
+        log = logging.getLogger("kueue-sync")
+        INTERVAL = int(os.environ.get("KUEUE_SYNC_INTERVAL", "15"))
+
+
+        async def hub_usernames():
+            base = os.environ["JUPYTERHUB_API_URL"].rstrip("/")
+            headers = {"Authorization": f"token {os.environ['JUPYTERHUB_API_TOKEN']}",
+                       "Accept": "application/jupyterhub-pagination+json"}
+            names, offset = [], 0
+            while True:
+                resp = await AsyncHTTPClient().fetch(HTTPRequest(f"{base}/users?limit=200&offset={offset}", headers=headers))
+                page = json.loads(resp.body)
+                items = page["items"] if isinstance(page, dict) else page
+                names += [u["name"] for u in items]
+                nxt = page.get("_pagination", {}).get("next") if isinstance(page, dict) else None
+                if not nxt:
+                    return names
+                offset = nxt["offset"]
+
+
+        async def main():
+            log.info("started; reconciling every %ss", INTERVAL)
+            while True:
+                try:
+                    await kueue_queues.reconcile(await hub_usernames())
+                except Exception:  # keep running; the next round retries
+                    log.exception("reconcile failed")
+                await asyncio.sleep(INTERVAL)
+
+
+        if __name__ == "__main__":
+            asyncio.run(main())
+
+  extraConfig:
+    kueue: |
+      import os
+      import sys
+      sys.path.insert(0, "/usr/local/etc/jupyterhub/kueue")
+      import kueue_queues
+
+      # Notebook servers run in their own namespace, the only one Kueue manages.
+      c.KubeSpawner.namespace = kueue_queues.USER_NAMESPACE
+      # ...so they must reach the hub by its fully qualified Service name ("hub" only resolves in jupyterhub)
+      c.KubeSpawner.hub_connect_url = "http://hub.jupyterhub.svc.cluster.local:8081"
+
+
+      async def kueue_pre_spawn_hook(spawner):
+          """Make sure the user's queues exist, then route the server pod through them."""
+          names = await kueue_queues.ensure(spawner.user.name)
+          spawner.extra_labels = {**spawner.extra_labels, "kueue.x-k8s.io/queue-name": names["local_queue"]}
+          spawner.log.info("Kueue: %s -> LocalQueue %s/%s", spawner.user.name,
+                           kueue_queues.USER_NAMESPACE, names["local_queue"])
+
+
+      c.KubeSpawner.pre_spawn_hook = kueue_pre_spawn_hook
+
+
+      async def kueue_post_auth_hook(authenticator, handler, authentication):
+          """Queues are ready as soon as a user logs in for the first time."""
+          if authentication:
+              await kueue_queues.ensure(authentication["name"])
+          return authentication
+
+
+      c.Authenticator.post_auth_hook = kueue_post_auth_hook
+
+      # Managed service: reconciles queues for users created in the admin panel / via sign-up and
+      # removes the queues of deleted users.
+      c.JupyterHub.services.append({
+          "name": "kueue-sync",
+          "command": ["python3", "/usr/local/etc/jupyterhub/kueue/kueue_sync.py"],
+          # managed services get a filtered environment: pass what the in-cluster Kubernetes config needs
+        "environment": {"PYTHONPATH": "/usr/local/etc/jupyterhub/kueue", "KUEUE_SYNC_INTERVAL": "15",
+                        **{k: os.environ[k] for k in ("KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT")}},
+      })
+      c.JupyterHub.load_roles.append({
+          "name": "kueue-sync",
+          "services": ["kueue-sync"],
+          "scopes": ["list:users", "read:users:name"],
+      })
+  extraEnv:
+    OAUTH_CLIENT_SECRET:
+      valueFrom:
+        secretKeyRef:
+          name: dex-oauth              # copy of auth/dex-clients key "jupyterhub" (this hub's secret at Dex)
+          key: client-secret
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  db:
+    pvc:
+      storageClassName: longhorn
+      storage: 1Gi
+
+proxy:
+  service:
+    type: ClusterIP              # reached through the nginx ingress, not a MetalLB address
+  chp:
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+
+# Ingress off since 2026-11-29: notebooks.pradeepr.cloud is routed by Envoy Gateway (Gateway API), Ingress-Nginx was uninstalled.
+# Route + 3600 s idle timeout: ~/Documents/GitHub/homelab-k8s-upgrade/envoy-gateway/manifests/41-route-notebooks.yaml; Certificate: ~/Documents/GitHub/homelab-k8s-upgrade/envoy-gateway/manifests/60-certificates.yaml
+ingress:
+  enabled: false
+
+singleuser:
+  image:
+    name: manimcommunity/manim       # Manim 0.19.1 + LaTeX + ffmpeg + JupyterLab, arm64
+    tag: v0.19.1
+    pullPolicy: IfNotPresent
+  uid: 1000                          # manimuser
+  fsGid: 100
+  defaultUrl: /lab/tree/blog-notebooks
+  startTimeout: 900                  # first start pulls a ~1 GB image; a server may also wait in its Kueue queue
+  cmd:
+    - sh
+    - -c
+    - |
+      set -e
+      # 1. seed the blog notebooks from GitHub (Pradeep39/hugo_personalsite, folder notebooks/: the source of truth).
+      #    Adds missing notebooks only, never overwrites the user's edits; if GitHub is unreachable the server still starts.
+      python3 - <<'PY' || echo "blog notebooks: GitHub unreachable, keeping the existing copies"
+      import json, os, urllib.request
+      API = "https://api.github.com/repos/Pradeep39/hugo_personalsite/contents/notebooks?ref=main"
+      dest = os.path.expanduser("~/blog-notebooks")
+      os.makedirs(dest, exist_ok=True)
+      req = urllib.request.Request(API, headers={"Accept": "application/vnd.github+json", "User-Agent": "notebooks.pradeepr.cloud"})
+      for item in json.load(urllib.request.urlopen(req, timeout=20)):
+          if item["type"] == "file" and item["name"].endswith(".ipynb"):
+              path = os.path.join(dest, item["name"])
+              if not os.path.exists(path):
+                  urllib.request.urlretrieve(item["download_url"], path)
+                  print("blog notebooks: added", item["name"])
+      PY
+      # 2. the Manim image has JupyterLab but not JupyterHub: install it once into ~/.local (on the PVC)
+      python3 -c "import jupyterhub" 2>/dev/null || pip install --user --no-cache-dir --quiet --no-warn-script-location jupyterhub==5.5.4
+      # 3. start the single-user server with the arguments KubeSpawner appends
+      exec python3 -m jupyterhub.singleuser "$@"
+    - sh
+  storage:
+    type: dynamic                    # one Longhorn volume per user: PVC claim-<username>
+    capacity: 5Gi
+    homeMountPath: /manim
+    dynamic:
+      storageClass: longhorn
+  # Kueue charges the requests (guarantees); each user's own quota is 1 CPU / 2 GiB.
+  cpu:
+    guarantee: 1
+    limit: 2
+  memory:
+    guarantee: 2G
+    limit: 4G
+  profileList:
+    - display_name: "Standard: 1 CPU, 2 GB"
+      description: "Runs on your own quota."
+      default: true
+    - display_name: "Large: 2 CPU, 4 GB"
+      description: "Borrows the extra from the shared pool; waits in the queue if the pool is busy."
+      kubespawner_override:
+        cpu_guarantee: 2
+        cpu_limit: 4
+        mem_guarantee: 4G
+        mem_limit: 6G
+
+cull:
+  enabled: true
+  timeout: 3600                      # stop servers idle for an hour (frees their Kueue quota)
+  every: 600
+
+scheduling:
+  userScheduler:
+    enabled: false
+  podPriority:
+    enabled: false
+  userPlaceholder:
+    enabled: false
+
+prePuller:
+  hook:
+    enabled: false
+  continuous:
+    enabled: false
