@@ -1,0 +1,51 @@
+# Kueue v0.21.0 for JupyterHub on the homelab cluster (chart oci://registry.k8s.io/kueue/charts/kueue 0.21.0,
+# saved as kueue-0.21.0.tgz; images: the chart's defaults on registry.k8s.io). Upgraded from v0.21.0-rc.3 on 2026-12-07.
+# Only the plain-pod integration is enabled, and Kueue only acts in namespaces labelled
+# kueue-managed=true (jupyter-users), so pods elsewhere in the cluster are never gated.
+managerConfig:
+  mode: structured
+  structuredOverrides:
+    managedJobsNamespaceSelector:
+      matchLabels:
+        kueue-managed: "true"
+    integrations:
+      frameworks:
+        - "pod"
+controllerManager:
+  manager:
+    resources:
+      requests:
+        cpu: 200m
+        memory: 256Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+
+# KueueViz dashboard on https://kueueviz.pradeepr.cloud (one host: dashboard + backend path-routed),
+# behind GitHub sign-in via the central oauth2-proxy (only the GitHub users it allows get in).
+enableKueueViz: true
+kueueViz:
+  # Ingress off since 2026-11-29: kueueviz.pradeepr.cloud is routed by Envoy Gateway, behind the GitHub sign-in
+  # (SecurityPolicy extAuth -> oauth2-proxy). Route: ~/Documents/GitHub/homelab-k8s-upgrade/envoy-gateway/manifests/46-route-kueueviz.yaml
+  ingress:
+    enabled: false
+  backend:
+    ingress:
+      enabled: false   # the chart turns the per-component Ingress back on when kueueViz.ingress is off
+      # With kueueViz.ingress off, the chart builds the frontend's websocket URL from these two
+      # (default would be wss://backend.kueueviz.local, which breaks the live view): point it at the public origin.
+      host: kueueviz.pradeepr.cloud
+      tlsEnabled: true
+    env:
+      # the websocket origin check is separate from CORS: it must name the public origin
+      - name: KUEUEVIZ_ALLOWED_ORIGINS
+        value: "https://kueueviz.pradeepr.cloud"
+    resources:
+      requests: {cpu: 100m, memory: 128Mi}
+      limits: {cpu: 500m, memory: 512Mi}
+  frontend:
+    ingress:
+      enabled: false   # the chart turns the per-component Ingress back on when kueueViz.ingress is off
+    resources:
+      requests: {cpu: 50m, memory: 64Mi}
+      limits: {cpu: 500m, memory: 256Mi}
