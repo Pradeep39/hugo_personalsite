@@ -373,13 +373,14 @@ singleuser:
         mem_limit: 6G
         node_selector: {kubernetes.io/arch: arm64}
     # GPU node hpomen45l (amd64, RTX 4090). Kueue admits it through the shared LocalQueue "gpu" (ClusterQueue jhub-gpu,
-    # flavor gpu-4090, which pins it to the node); one at a time. PyTorch + CUDA image (jovyan, uid 1000 / gid 100 like
-    # the Manim image), so the same Longhorn home volume mounts at the image's home, /home/jovyan.
+    # flavor gpu-4090, which pins it to the node); one at a time. Image: PyTorch + CUDA + Manim with LaTeX, built by
+    # github.com/Pradeep39/jupyter-images (jovyan, uid 1000 / gid 100 like the Manim image), so the same Longhorn home
+    # volume mounts at the image's home, /home/jovyan. Pin a tag the workflow pushed (<date>-<commit>), never latest.
     - display_name: "Extra large: 16 CPU, 48 GB, RTX 4090"
       slug: extra-large
-      description: "PyTorch + CUDA on the GPU node. One at a time: waits in the GPU queue while it's in use."
+      description: "PyTorch + CUDA and Manim on the GPU node. One at a time: waits in the GPU queue while it's in use."
       kubespawner_override:
-        image: quay.io/jupyter/pytorch-notebook:cuda12-2026-12-07
+        image: ghcr.io/pradeep39/pytorch-manim:2026-12-08-470c9f4
         cpu_guarantee: 16
         cpu_limit: 28
         mem_guarantee: 48G
