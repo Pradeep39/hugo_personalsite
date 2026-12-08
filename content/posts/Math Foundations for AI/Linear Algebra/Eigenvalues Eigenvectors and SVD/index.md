@@ -2,7 +2,7 @@
 title: "6. Eigenvalues, Eigenvectors and the Singular Value Decomposition"
 date: 2026-11-25
 description: 6. Eigenvalues, Eigenvectors and the Singular Value Decomposition
-draft: true
+draft: false
 menu:
   sidebar:
     name: 6. Eigenvalues, Eigenvectors and SVD
@@ -127,6 +127,10 @@ A movie recommender starts from a ratings matrix $R$: one row per user, one colu
 $$R \approx P\\,Q^{\mathsf T}$$
 
 with a $k$-dimensional *factor vector* $\vec p_u$ for each user and $\vec q_i$ for each movie, and a predicted rating $\vec p_u \cdot \vec q_i$.
+
+On a small made-up example, the gaps fill like this: every missing rating is the dot product of its user's row of $P$ and its movie's column of $Q^{\mathsf T}$.
+
+<video src='/mysite/public/files/linalg/ALS_CollaborativeFiltering.mp4' width=100% height=auto controls autoplay muted playsinline loop></video>
 
 The SVD would give the best such product, but it needs every entry, and 95% are missing. **Alternating least squares (ALS)** fits $P$ and $Q$ to the observed ratings only. Fix $Q$, and each user's $\vec p_u$ becomes an ordinary least squares problem, solved with the normal equations from the [previous post on least squares]({{< relref "posts/Math Foundations for AI/Linear Algebra/Least Squares Approximation for Linear Regression/index.md" >}}), with a small penalty $\lambda$ that keeps the factors from overfitting:
 
