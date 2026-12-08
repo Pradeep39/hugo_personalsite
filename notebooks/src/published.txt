@@ -27,3 +27,4 @@ SVDCircleToEllipse      SVD_CircleToEllipse.mp4
 SVDRotateStretchRotate  SVD_RotateStretchRotate.mp4
 LowRankApproximation    SVD_LowRankApproximation.mp4
 ShearOneEigenvector     EIG_Shear.png
+CollaborativeFiltering  ALS_CollaborativeFiltering.mp4

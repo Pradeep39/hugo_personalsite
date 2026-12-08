@@ -373,3 +373,148 @@ class LowRankApproximation(Scene):
             cur = nxt
             self.wait(0.5)
         self.wait(1.5)
+
+
+# %% helper
+# Collaborative filtering on a toy ratings matrix (made up, not MovieLens): 6 users x 8 movies, whole stars,
+# half the cells rated. ALS with k = 2 taste factors fits P and Q to the rated cells only; the scene shows the
+# factors rounded to one decimal and fills every gap with the dot product of exactly those shown numbers.
+CF_USERS = ["Ana", "Ben", "Cai", "Dev", "Eli", "Fay"]
+CF_MOVIES = ["Star Wars", "Empire", "Jedi", "Raiders", "Princess Bride", "Toy Story", "Fargo", "Scream"]
+CF_R = np.array([  # the users' full tastes; the scene only ever shows the rated cells (CF_MASK)
+    [5, 5, 4, 4, 4, 3, 1, 1], [5, 4, 5, 4, 3, 3, 2, 1], [1, 2, 1, 2, 2, 2, 5, 5],
+    [4, 4, 4, 4, 4, 3, 4, 3], [4, 5, 4, 5, 4, 4, 2, 1], [2, 1, 2, 2, 3, 2, 5, 4]], float)
+CF_MASK = np.array([
+    [1, 1, 1, 0, 0, 1, 1, 1], [0, 0, 1, 0, 0, 1, 1, 1], [1, 1, 0, 0, 0, 0, 0, 1],
+    [1, 0, 0, 1, 1, 0, 0, 0], [0, 0, 0, 1, 0, 1, 1, 0], [0, 0, 1, 0, 1, 1, 1, 1]], bool)
+
+
+def cf_als(R, M, k=2, lam=0.3, iters=300, seed=0):
+    """Alternating least squares on the rated cells: each step is a small k x k normal-equations solve."""
+    rng = np.random.default_rng(seed)
+    P, Q = rng.normal(1, 0.1, (R.shape[0], k)), rng.normal(1, 0.1, (R.shape[1], k))
+    for _ in range(iters):
+        for u in range(R.shape[0]):
+            Qu = Q[M[u]]
+            P[u] = np.linalg.solve(Qu.T @ Qu + lam * np.eye(k), Qu.T @ R[u, M[u]])
+        for i in range(R.shape[1]):
+            Pi = P[M[:, i]]
+            Q[i] = np.linalg.solve(Pi.T @ Pi + lam * np.eye(k), Pi.T @ R[M[:, i], i])
+    return np.round(P, 1), np.round(Q, 1)
+
+
+# %% scene CollaborativeFiltering
+class CollaborativeFiltering(Scene):
+    """Sparse ratings R, the two thin factors P and Q^T around it, then every gap filled by a row of P times a
+    column of Q^T. Rated cells: solid border; predicted: dashed border, lighter fill (never colour alone)."""
+    PITCH, SIDE = 0.62, 0.56
+    LO, HI = ManimColor("#17324f"), ManimColor("#9fd0ff")   # one hue, darker -> brighter = 1 -> 5 stars
+
+    def star_color(self, r):
+        return interpolate_color(self.LO, self.HI, (min(max(r, 1), 5) - 1) / 4)
+
+    def cell(self, center, value=None, kind="rated"):
+        sq = Square(self.SIDE).move_to(center)
+        if kind == "gap":
+            sq.set_fill(BLACK, 0).set_stroke(GREY_C, 1.5)
+            label = MathTex("?", font_size=26, color=GREY_B)
+        elif kind == "factor":
+            sq.set_fill(GREY_E, 1).set_stroke(GREY_C, 1.5)
+            label = MathTex(f"{value:.1f}", font_size=22)
+        else:
+            col = self.star_color(value)
+            dark_text = value >= 3.5
+            if kind == "rated":
+                sq.set_fill(col, 1).set_stroke(GREY_A, 2)
+                label = MathTex(f"{value:.0f}", font_size=28, color=BLACK if dark_text else WHITE)
+            else:  # predicted
+                sq.set_fill(col, 0.55).set_stroke(width=0)
+                border = DashedVMobject(Square(self.SIDE).move_to(center).set_stroke(GREY_A, 2), num_dashes=16)
+                label = MathTex(f"{value:.1f}", font_size=22, color=WHITE)
+                return VGroup(sq, border, label.move_to(center))
+        return VGroup(sq, label.move_to(center))
+
+    def construct(self):
+        P, Q = cf_als(CF_R, CF_MASK)
+        Rhat = np.clip(P @ Q.T, 1, 5)
+        n_u, n_m = CF_R.shape
+        pitch = self.PITCH
+        origin = np.array([1.2, -1.05, 0])                   # centre of the ratings grid
+        x0 = origin[0] - (n_m - 1) * pitch / 2
+        y0 = origin[1] + (n_u - 1) * pitch / 2
+        pos = lambda u, i: np.array([x0 + i * pitch, y0 - u * pitch, 0])
+        p_pos = lambda u, f: np.array([x0 - 0.35 - (2 - f) * pitch, y0 - u * pitch, 0])
+        q_pos = lambda f, i: np.array([x0 + i * pitch, y0 + 0.35 + (2 - f) * pitch, 0])
+
+        title_card(self, r"Filling the gaps", r"collaborative filtering: $R \approx P\,Q^{\mathsf T}$")
+
+        # 1. the sparse ratings
+        users = VGroup(*[Tex(n, font_size=26).move_to(p_pos(u, 0) + LEFT * 0.75) for u, n in enumerate(CF_USERS)])
+        movies = VGroup(*[Tex(n, font_size=22).rotate(40 * DEGREES, about_point=ORIGIN)
+                          for n in CF_MOVIES])
+        for i, m in enumerate(movies):
+            m.move_to(q_pos(0, i) + UP * 0.42, aligned_edge=DL).shift(LEFT * 0.2)
+        cells = {}
+        for u in range(n_u):
+            for i in range(n_m):
+                cells[u, i] = self.cell(pos(u, i), CF_R[u, i], "rated") if CF_MASK[u, i] else self.cell(pos(u, i), kind="gap")
+        grid = VGroup(*cells.values())
+        rlabel = MathTex(r"R", r"\ \text{(users} \times \text{movies)}", font_size=30).next_to(grid, DOWN, buff=0.25)
+        side = lambda m: m.next_to(grid, RIGHT, buff=0.4).align_to(grid, DOWN)   # notes beside the grid
+        note = side(Tex(r"24 of 48 ratings\\known here.\\[4pt] MovieLens 100K:\\only 5\% of\\$943 \times 1682$",
+                        font_size=26, color=GREY_B, tex_environment="flushleft"))
+        self.play(FadeIn(users), FadeIn(movies), LaggedStart(*[FadeIn(c) for c in grid], lag_ratio=0.02), run_time=2.2)
+        self.play(Write(rlabel), FadeIn(note))
+        self.wait(1.2)
+
+        # 2. the two thin factors, placed so each cell sits where its user's row meets its movie's column
+        pcells = VGroup(*[self.cell(p_pos(u, f), P[u, f], "factor") for u in range(n_u) for f in range(2)])
+        qcells = VGroup(*[self.cell(q_pos(f, i), Q[i, f], "factor") for f in range(2) for i in range(n_m)])
+        plabel = MathTex(r"P", r"\ \text{(users} \times k)", font_size=30).next_to(pcells, DOWN, buff=0.25)
+        qlabel = MathTex(r"Q^{\mathsf T}", font_size=34).next_to(qcells, RIGHT, buff=0.3)
+        qsub = MathTex(r"(k \times \text{movies})", font_size=26).next_to(qlabel, DOWN, buff=0.1, aligned_edge=LEFT)
+        headline = MathTex(r"R \approx P\,Q^{\mathsf T}", font_size=60).move_to([-4.6, 3.1, 0])
+        how = Tex(r"ALS fits $P$ and $Q$ to the\\rated cells only, $k=2$ tastes", font_size=28, color=GREY_B).next_to(headline, DOWN, buff=0.25)
+        self.play(FadeOut(rlabel, shift=DOWN * 0.2), users.animate.shift(LEFT * 2 * pitch + LEFT * 0.35),
+                  run_time=0.8)
+        self.play(GrowFromEdge(pcells, RIGHT), GrowFromEdge(qcells, DOWN), Write(headline), run_time=1.4)
+        self.play(Write(plabel), Write(qlabel), FadeIn(qsub), FadeIn(how))
+        self.wait(1.5)
+
+        # 3. one gap: Ana x Raiders = Ana's row of P . Raiders' column of Q^T
+        u, i = 0, 3
+        hi_p = SurroundingRectangle(VGroup(pcells[2 * u], pcells[2 * u + 1]), color=YELLOW, buff=0.04)
+        hi_q = SurroundingRectangle(VGroup(qcells[i], qcells[n_m + i]), color=YELLOW, buff=0.04)
+        hi_c = SurroundingRectangle(cells[u, i], color=YELLOW, buff=0.04)
+        dot = MathTex(rf"{P[u, 0]:.1f} \cdot {Q[i, 0]:.1f} + {P[u, 1]:.1f} \cdot {Q[i, 1]:.1f} = {P[u] @ Q[i]:.1f}",
+                      font_size=34, color=YELLOW).next_to(how, DOWN, buff=0.45)
+        who = Tex(rf"{CF_USERS[u]} $\times$ {CF_MOVIES[i]}:", font_size=28, color=YELLOW).next_to(dot, UP, buff=0.12)
+        self.play(Create(hi_p), Create(hi_q), Create(hi_c))
+        self.play(FadeIn(who), Write(dot))
+        filled = self.cell(pos(u, i), Rhat[u, i], "predicted")
+        self.play(ReplacementTransform(cells[u, i], filled))
+        cells[u, i] = filled
+        self.wait(1.2)
+        self.play(FadeOut(hi_p, hi_q, hi_c, who, dot))
+
+        # 4. every other gap the same way
+        gaps = [(a, b) for a in range(n_u) for b in range(n_m) if not CF_MASK[a, b] and (a, b) != (u, i)]
+        news = {g: self.cell(pos(*g), Rhat[g], "predicted") for g in gaps}
+        self.play(LaggedStart(*[ReplacementTransform(cells[g], news[g]) for g in gaps], lag_ratio=0.08), run_time=2.5)
+
+        # 5. legend + footnote: the final frame is the infographic
+        chips = VGroup(*[VGroup(Square(0.34).set_fill(self.star_color(r), 1).set_stroke(GREY_A, 1),
+                                MathTex(str(r), font_size=24)).arrange(DOWN, buff=0.08) for r in range(1, 6)]).arrange(RIGHT, buff=0.12)
+        stars = Tex("stars", font_size=24, color=GREY_B).next_to(chips, RIGHT, buff=0.15)
+        rated = VGroup(Square(0.34).set_fill(self.star_color(4), 1).set_stroke(GREY_A, 2),
+                       Tex("rated", font_size=26)).arrange(RIGHT, buff=0.15)
+        pred_sq = Square(0.34).set_fill(self.star_color(4), 0.55).set_stroke(width=0)
+        pred = VGroup(VGroup(pred_sq, DashedVMobject(Square(0.34).set_stroke(GREY_A, 2), num_dashes=12)),
+                      Tex("predicted", font_size=26)).arrange(RIGHT, buff=0.15)
+        scale = VGroup(chips, stars).scale(0.9).next_to(how, DOWN, buff=0.4)         # under the headline
+        key = VGroup(rated, pred).arrange(DOWN, buff=0.2, aligned_edge=LEFT).to_corner(DL, buff=0.45)
+        legend = VGroup(scale, key)
+        foot = side(Tex(r"Toy ratings\\(made up).\\[4pt] Predictions are\\capped at 5 stars.",
+                        font_size=26, color=GREY_B, tex_environment="flushleft"))
+        self.play(FadeIn(legend), Transform(note, foot))
+        self.wait(4)
