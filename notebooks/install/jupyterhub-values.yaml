@@ -240,12 +240,16 @@ hub:
       c.KubeSpawner.hub_connect_url = "http://hub.jupyterhub.svc.cluster.local:8081"
 
 
+      # The "Extra large" profile runs on the GPU node through one shared queue (homelab-k8s-upgrade/gpu-node).
+      GPU_PROFILE, GPU_QUEUE = "extra-large", "gpu"
+
+
       async def kueue_pre_spawn_hook(spawner):
-          """Make sure the user's queues exist, then route the server pod through them."""
+          """Make sure the user's queues exist, then route the server pod through them (or the GPU queue)."""
           names = await kueue_queues.ensure(spawner.user.name)
-          spawner.extra_labels = {**spawner.extra_labels, "kueue.x-k8s.io/queue-name": names["local_queue"]}
-          spawner.log.info("Kueue: %s -> LocalQueue %s/%s", spawner.user.name,
-                           kueue_queues.USER_NAMESPACE, names["local_queue"])
+          queue = GPU_QUEUE if spawner.user_options.get("profile") == GPU_PROFILE else names["local_queue"]
+          spawner.extra_labels = {**spawner.extra_labels, "kueue.x-k8s.io/queue-name": queue}
+          spawner.log.info("Kueue: %s -> LocalQueue %s/%s", spawner.user.name, kueue_queues.USER_NAMESPACE, queue)
 
 
       c.KubeSpawner.pre_spawn_hook = kueue_pre_spawn_hook
@@ -354,15 +358,36 @@ singleuser:
     limit: 4G
   profileList:
     - display_name: "Standard: 1 CPU, 2 GB"
+      slug: standard
       description: "Runs on your own quota."
       default: true
+      kubespawner_override:
+        node_selector: {kubernetes.io/arch: arm64}   # the Pis: keep the GPU node free
     - display_name: "Large: 2 CPU, 4 GB"
+      slug: large
       description: "Borrows the extra from the shared pool; waits in the queue if the pool is busy."
       kubespawner_override:
         cpu_guarantee: 2
         cpu_limit: 4
         mem_guarantee: 4G
         mem_limit: 6G
+        node_selector: {kubernetes.io/arch: arm64}
+    # GPU node hpomen45l (amd64, RTX 4090). Kueue admits it through the shared LocalQueue "gpu" (ClusterQueue jhub-gpu,
+    # flavor gpu-4090, which pins it to the node); one at a time. PyTorch + CUDA image (jovyan, uid 1000 / gid 100 like
+    # the Manim image), so the same Longhorn home volume mounts at the image's home, /home/jovyan.
+    - display_name: "Extra large: 16 CPU, 48 GB, RTX 4090"
+      slug: extra-large
+      description: "PyTorch + CUDA on the GPU node. One at a time: waits in the GPU queue while it's in use."
+      kubespawner_override:
+        image: quay.io/jupyter/pytorch-notebook:cuda12-2026-12-07
+        cpu_guarantee: 16
+        cpu_limit: 28
+        mem_guarantee: 48G
+        mem_limit: 56G
+        extra_resource_limits: {nvidia.com/gpu: "1"}
+        extra_pod_config: {runtimeClassName: nvidia}
+        volume_mounts:
+          - {name: "volume-{user_server}", mountPath: /home/jovyan}
 
 cull:
   enabled: true
