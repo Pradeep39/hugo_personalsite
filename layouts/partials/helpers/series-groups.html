@@ -1,0 +1,38 @@
+{{/*
+  helpers/series-groups.html (site override, not part of the Toha theme)
+  The posts below a section, grouped by the series (section folder) each post lives in.
+  Returns a slice of dicts, newest series first: {title, url, pages, latest, standalone}.
+    - pages: the series in reading order (oldest first; equal dates fall back to the title, so "Part 4" < "Part 5").
+    - title: the series' folder name, prefixed with its parent folder for nested series
+      ("Math Foundations for AI: Linear Algebra"), so it doesn't depend on the _index.md titles.
+    - standalone: posts that sit directly in the page being listed (e.g. /posts/Introduction), listed last as "Other posts".
+*/}}
+{{ $root := . }}
+{{ $all := where .RegularPagesRecursive "Layout" "!=" "search" }}
+{{ $all = where $all "Params.hidden" "!=" true }}
+{{ $parents := slice }}
+{{ range $all }}{{ $parents = $parents | append .Parent.RelPermalink }}{{ end }}
+{{ $groups := slice }}
+{{ $others := slice }}
+{{ range uniq $parents }}
+  {{ $rel := . }}
+  {{ $pages := where $all "Parent.RelPermalink" $rel }}
+  {{ $pages = sort (sort $pages "Title") "Date" }}
+  {{ $sec := (index $pages 0).Parent }}
+  {{ $latest := (index (sort $pages "Date" "desc") 0).Date.Unix }}
+  {{ if and (eq $sec.RelPermalink $root.RelPermalink) (eq $root.RelPermalink $root.FirstSection.RelPermalink) }}
+    {{ $others = $others | append (dict "title" "Other posts" "url" "" "pages" $pages "latest" $latest "standalone" true) }}
+  {{ else }}
+    {{ $name := $sec.Title }}
+    {{ with $sec.File }}{{ $name = path.Base .Dir }}{{ end }}
+    {{ $p := $sec.Parent }}
+    {{ if and $p (ne $p.RelPermalink $root.RelPermalink) (ne $p.RelPermalink $sec.FirstSection.RelPermalink) }}
+      {{ $pname := $p.Title }}
+      {{ with $p.File }}{{ $pname = path.Base .Dir }}{{ end }}
+      {{ $name = printf "%s: %s" $pname $name }}
+    {{ end }}
+    {{ $groups = $groups | append (dict "title" $name "url" $sec.RelPermalink "pages" $pages "latest" $latest "standalone" false) }}
+  {{ end }}
+{{ end }}
+{{ $groups = sort $groups "latest" "desc" }}
+{{ return ($groups | append $others) }}

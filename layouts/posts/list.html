@@ -1,0 +1,69 @@
+{{/*
+  posts/list.html (site override of the Toha theme's _default/list.html, for /posts/ and every series page below it)
+  Same navbar and sidebar as the theme; the content lists the posts grouped by series instead of all posts by date.
+  Grouping and order: partials/helpers/series-groups.html. All posts fit on one page, so there is no pagination.
+*/}}
+{{ define "navbar" }}
+    {{ partial "navigators/navbar.html" . }}
+{{ end }}
+
+{{ define "sidebar" }}
+  {{ $homePage:="#" }}
+  {{ if hugo.IsMultilingual }}
+    {{ $homePage = (path.Join (cond ( eq .Language.Lang "en") "" .Language.Lang) .Type) }}
+  {{ end }}
+
+  <section class="sidebar-section" id="sidebar-section">
+    <div class="sidebar-holder">
+      <div class="sidebar" id="sidebar">
+        <form class="mx-auto" method="get" action="{{ "search" | relLangURL }}">
+          <input type="text" name="keyword" value="" placeholder="{{ i18n "search" }}" data-search="" id="search-box" />
+        </form>
+        <div class="sidebar-tree">
+          <ul class="tree" id="tree">
+            <li id="list-heading"><a href="{{ .Type | relLangURL }}" data-filter="all">{{ i18n .Type }}</a></li>
+            <div class="subtree">
+                {{ partial "navigators/sidebar.html" (dict "menuName" "sidebar" "menuItems" site.Menus.sidebar "ctx" .) }}
+            </div>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+{{ end }}
+
+{{ define "content" }}
+<style>
+  /* The theme clears the fixed navbar with .content padding-top (2rem) + .post-card-holder margin-top (32px).
+     The series heading now comes first, so the first group takes over those 32px and the card rows sit close
+     under their headings. */
+  .series-group:first-child { padding-top: 32px; }
+  .series-group + .series-group { margin-top: 2.5rem; }
+  .series-group .post-card-holder { margin-top: 0.5rem; }
+  .series-heading { font-size: 1.5rem; margin: 0 0 0.5rem 0.75rem; line-height: 1.3; }
+  .series-heading a { color: inherit; text-decoration: none; }
+  .series-heading a:hover { text-decoration: underline; }
+  /* The theme's sidebar is position: sticky with height 100vh but no `top`, so on desktop it scrolls away and its
+     background ends after one screen. Pin it under the 50px navbar so it runs the full depth of the long page. */
+  @media (min-width: 768px) {
+    .sidebar-section .sidebar-holder { top: 50px; height: calc(100vh - 50px); }
+    .sidebar-section .sidebar-holder .sidebar { height: 100%; }
+  }
+</style>
+<section class="content-section" id="content-section">
+  <div class="content container-fluid" id="content">
+    {{ range (partial "helpers/series-groups.html" .) }}
+      <div class="series-group">
+        <h2 class="series-heading">
+          {{ if .url }}<a href="{{ .url }}">{{ .title }}</a>{{ else }}{{ .title }}{{ end }}
+        </h2>
+        <div class="container-fluid post-card-holder">
+          {{ range .pages }}
+            {{ partial "cards/post.html" . }}
+          {{ end }}
+        </div>
+      </div>
+    {{ end }}
+  </div>
+</section>
+{{ end }}

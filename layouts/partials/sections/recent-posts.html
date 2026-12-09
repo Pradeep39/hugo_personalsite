@@ -1,0 +1,54 @@
+{{/*
+  sections/recent-posts.html (site override of the Toha theme's partial)
+  The home page's Recent Posts, one row per series: each series' newest posts, newest first, under the series name.
+  Posts that aren't in a series ("Other posts") are left out here; they are on the Posts page.
+  data/en/sections/recent-posts.yaml: numShow = posts per series (default 3, one row of cards).
+*/}}
+{{ $sectionID := replace (lower .section.name) " " "-"  }}
+{{ if .section.id }}
+  {{ $sectionID = .section.id }}
+{{ end }}
+
+{{ $numShow := 3 }}
+{{ if .section.numShow }}
+  {{ $numShow = .section.numShow }}
+{{ end }}
+
+<style>
+  .recent-series + .recent-series { margin-top: 2rem; }
+  .recent-series-heading { font-size: 1.4rem; margin: 0 0 1rem 0; }
+  .recent-series-heading a { color: inherit; text-decoration: none; }
+  .recent-series-heading a:hover { text-decoration: underline; }
+</style>
+<div class="container-fluid anchor pb-5 recent-posts-section">
+  {{ if not (.section.hideTitle) }}
+    <h1 class="text-center">
+        <span id="{{ $sectionID }}"></span>{{ .section.name }}</h1>
+  {{ else }}
+    <h1 class="text-center" style="display: none">
+        <span id="{{ $sectionID }}"></span>{{ .section.name }}</h1>
+  {{ end }}
+  {{ with site.GetPage "/posts" }}
+    {{ range (partial "helpers/series-groups.html" .) }}
+      {{ if not .standalone }}
+        <div class="container recent-series">
+          <h2 class="recent-series-heading"><a href="{{ .url }}">{{ .title }}</a></h2>
+          <div class="row">
+            {{ range first $numShow (sort (sort .pages "Title" "desc") "Date" "desc") }}{{/* same-day posts: higher part first */}}
+              {{ partial "cards/post.html" . }}
+            {{ end }}
+          </div>
+        </div>
+      {{ end }}
+    {{ end }}
+  {{ end }}
+  {{ if (.section.showMoreButton) }}
+  <div class="container" style="
+  display: flex;
+  align-items: center;
+  justify-content: center;">
+    <a href="/posts/" title="Show More" class="float-end btn btn-outline-info btn-sm" >
+    {{ i18n "show_more"}}</a>
+  </div>
+  {{ end }}
+</div>
