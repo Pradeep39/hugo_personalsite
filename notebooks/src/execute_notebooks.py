@@ -95,9 +95,10 @@ def main(argv):
             continue
 
         from nbclient import NotebookClient
-        setup = next(i for i, c in enumerate(nb.cells) if c.cell_type == "code")
+        # the cell that defines the render settings (the first code cell in the post notebooks; later in 6a)
+        setup = next((i for i, c in enumerate(nb.cells) if c.cell_type == "code" and "paramQuick =" in c.source), None)
         quick = nbformat.v4.new_code_cell("param = paramQuick  # executor only: draft renders, videos are linked")
-        if "paramQuick" in nb.cells[setup].source:
+        if setup is not None:
             nb.cells.insert(setup + 1, quick)
         NotebookClient(nb, timeout=3600, kernel_name="python3", allow_errors=False,
                        resources={"metadata": {"path": "."}}).execute()
