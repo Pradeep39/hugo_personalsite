@@ -41,7 +41,7 @@ Here is the finished platform in use: from the blog to notebooks.pradeepr.cloud,
 
 <video src='/mysite/public/files/private-cloud/notebooks_demo.mp4' width=100% height=auto controls autoplay muted playsinline loop></video>
 
-*From the blog to a running notebook: sign in with GitHub, and the linear algebra notebooks, with their Manim animations, are ready in JupyterLab.*
+*Launch notebooks: Single signon with GitHub, and notebooks are ready to use in JupyterLab.*
 
 ### Kueue primer
 
