@@ -37,6 +37,12 @@ Everything this part adds is in colour with a green outline. The front door from
 
 ![Solution architecture: notebooks with Kueue](/images/content/solution_arch_notebooks.gif)
 
+Here is the finished platform in use: from the blog to notebooks.pradeepr.cloud, a GitHub sign-in, and the blog notebooks open in JupyterLab with their Manim animations.
+
+<video src='/mysite/public/files/private-cloud/notebooks_demo.mp4' width=100% height=auto controls autoplay muted playsinline loop></video>
+
+*From the blog to a running notebook: sign in with GitHub, and the linear algebra notebooks, with their Manim animations, are ready in JupyterLab.*
+
 ### Kueue primer
 
 Kueue is a Kubernetes-native job queueing system. Its central object is a **ClusterQueue**, a pool of quota, and users submit work through a **LocalQueue** in their namespace. ClusterQueues can join a **Cohort** and lend each other unused quota. When a pod arrives, Kueue holds it back with a scheduling gate until its queue has room, then admits it and lets the scheduler place it. Think of it as a reservation desk in front of the cluster: nothing starts until there is a table for it.
