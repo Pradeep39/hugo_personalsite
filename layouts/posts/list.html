@@ -1,5 +1,7 @@
 {{/*
   posts/list.html (site override of the Toha theme's _default/list.html, for /posts/ and every series page below it)
+  Based on Toha v4.17.0 (the version go.mod pins). After a theme bump, diff the theme's _default/list.html against
+  this file's navbar/sidebar blocks.
   Same navbar and sidebar as the theme; the content lists the posts grouped by series instead of all posts by date.
   Grouping and order: partials/helpers/series-groups.html. All posts fit on one page, so there is no pagination.
 */}}
@@ -21,10 +23,11 @@
         </form>
         <div class="sidebar-tree">
           <ul class="tree" id="tree">
-            <li id="list-heading"><a href="{{ .Type | relLangURL }}" data-filter="all">{{ i18n .Type }}</a></li>
-            <div class="subtree">
+            {{ $sectionTitle := i18n .Type | default (.Type | title) }}
+            <li id="list-heading"><a href="{{ .Type | relLangURL }}" data-filter="all">{{ $sectionTitle }}</a></li>
+            <li class="subtree-holder"><ul class="subtree">
                 {{ partial "navigators/sidebar.html" (dict "menuName" "sidebar" "menuItems" site.Menus.sidebar "ctx" .) }}
-            </div>
+            </ul></li>
           </ul>
         </div>
       </div>

@@ -1,5 +1,5 @@
 {{/*
-  sections/recent-posts.html (site override of the Toha theme's partial)
+  sections/recent-posts.html (site override of the Toha theme's partial; based on Toha v4.17.0)
   The home page's Recent Posts, one row per series: each series' newest posts, newest first, under the series name.
   Posts that aren't in a series ("Other posts") are left out here; they are on the Posts page.
   data/en/sections/recent-posts.yaml: numShow = posts per series (default 3, one row of cards).
@@ -20,15 +20,16 @@
   .recent-series-heading a { color: inherit; text-decoration: none; }
   .recent-series-heading a:hover { text-decoration: underline; }
 </style>
-<div class="container-fluid anchor pb-5 recent-posts-section">
+{{ $blogSection := site.Params.features.blog.section | default "posts" }}
+<div class="container-fluid anchor pb-5 recent-posts-section" id="{{ $sectionID }}">
   {{ if not (.section.hideTitle) }}
     <h1 class="text-center">
-        <span id="{{ $sectionID }}"></span>{{ .section.name }}</h1>
+        {{ .section.name }}</h1>
   {{ else }}
     <h1 class="text-center" style="display: none">
-        <span id="{{ $sectionID }}"></span>{{ .section.name }}</h1>
+        {{ .section.name }}</h1>
   {{ end }}
-  {{ with site.GetPage "/posts" }}
+  {{ with site.GetPage (printf "/%s" $blogSection) }}
     {{ range (partial "helpers/series-groups.html" .) }}
       {{ if not .standalone }}
         <div class="container recent-series">
@@ -47,7 +48,7 @@
   display: flex;
   align-items: center;
   justify-content: center;">
-    <a href="/posts/" title="Show More" class="float-end btn btn-outline-info btn-sm" >
+    <a href="/{{ $blogSection }}/" title="Show More" class="float-end btn btn-outline-info btn-sm" >
     {{ i18n "show_more"}}</a>
   </div>
   {{ end }}
