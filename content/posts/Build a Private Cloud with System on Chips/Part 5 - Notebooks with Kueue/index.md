@@ -37,7 +37,7 @@ Everything this part adds is in colour with a green outline. The front door from
 
 ![Solution architecture: notebooks with Kueue](/images/content/solution_arch_notebooks.gif)
 
-Here is the finished platform in use: from the blog to notebooks.pradeepr.cloud, a GitHub sign-in, and the blog notebooks open in JupyterLab with their Manim animations.
+Here is the finished platform in use: notebooks.pradeepr.cloud, a GitHub sign-in through Dex OpenID Connect provider along with a choice of notebook servers which get their compute from a Kueue quota.
 
 <video src='/mysite/public/files/private-cloud/notebooks_demo.mp4' width=100% height=auto controls autoplay muted playsinline loop></video>
 
