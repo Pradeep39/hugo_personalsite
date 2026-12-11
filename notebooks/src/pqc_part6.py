@@ -69,34 +69,82 @@ class FactoringVsShor(PacedScene):
         self.wait(1.4)
         self.play(*[FadeOut(m) for m in (mul, easy, found, hard, cur, scale)])
 
-        # 3. Shor's algorithm: find the period instead
-        head = Tex(r"A quantum computer changes the question: find the period", font_size=38).to_edge(UP, buff=0.5)
-        sub = MathTex(r"f(x) = 7^x \bmod 15", font_size=40, color=YELLOW).next_to(head, DOWN, buff=0.25)
-        axes = Axes(x_range=[0, 12, 1], y_range=[0, 15, 5], x_length=7.2, y_length=3.0,
-                    axis_config={"color": GREY_B, "include_numbers": False}).shift(LEFT * 2.6 + DOWN * 0.15)
+        # 3. Shor's idea: turn factoring N = 15 into finding the period of a repeating pattern
+        head = Tex(r"Shor's idea: factor $N = 15$ by finding a period", font_size=38).to_edge(UP, buff=0.45)
+        sub = Tex(r"pick a number that shares no factor with 15, say 7, and list its powers ", r"mod 15",
+                  font_size=29).next_to(head, DOWN, buff=0.22)
+        sub[1].set_color(YELLOW)
+        self.play(FadeIn(head), FadeIn(sub))
+
+        axes = Axes(x_range=[0, 12, 1], y_range=[0, 15, 5], x_length=6.2, y_length=2.9,
+                    axis_config={"color": GREY_B, "include_numbers": False}).move_to([-3.7, -0.55, 0])
+        x_lab = MathTex("x", font_size=28, color=GREY_B).next_to(axes.x_axis, RIGHT, buff=0.15)
+        f_lab = MathTex(r"7^x \bmod 15", font_size=28, color=YELLOW).next_to(axes.y_axis, UP, buff=0.12).shift(RIGHT * 0.9)
         vals = [pow(7, x, 15) for x in range(12)]
         dots = VGroup(*[Dot(axes.c2p(x, v), color=YELLOW, radius=0.09) for x, v in enumerate(vals)])
         labels = VGroup(*[MathTex(str(v), font_size=24, color=GREY_A).next_to(dots[x], UP, buff=0.1) for x, v in enumerate(vals)])
-        self.play(FadeIn(head), Write(sub), Create(axes))
-        self.play(LaggedStart(*[AnimationGroup(FadeIn(d, scale=0.5), FadeIn(l)) for d, l in zip(dots, labels)], lag_ratio=0.12), run_time=2.2)
+
+        # the table: mod 15 = the remainder after dividing by 15
+        mod_note = Tex(r"mod 15 = the remainder after dividing by 15", font_size=26, color=YELLOW)
+        rows = VGroup(*[MathTex(*t, font_size=32) for t in (
+            (r"7^0 = 1", r"\,", r"\;\to\; 1"),
+            (r"7^1 = 7", r"\,", r"\;\to\; 7"),
+            (r"7^2 = 49", r"= 3 \cdot 15 + 4", r"\;\to\; 4"),
+            (r"7^3 = 343", r"= 22 \cdot 15 + 13", r"\;\to\; 13"),
+            (r"7^4 = 2401", r"= 160 \cdot 15 + 1", r"\;\to\; 1"),
+        )]).arrange(DOWN, buff=0.17, aligned_edge=LEFT)
+        for r in rows:
+            r[1].set_color(GREY_B); r[2].set_color(YELLOW)
+        table = VGroup(mod_note, rows).arrange(DOWN, buff=0.28, aligned_edge=LEFT).move_to([3.2, 0.35, 0])
+        self.play(Create(axes), FadeIn(x_lab), FadeIn(f_lab), FadeIn(mod_note))
+        for x in range(5):
+            self.play(FadeIn(rows[x], shift=LEFT * 0.2), FadeIn(dots[x], scale=0.5), FadeIn(labels[x]), run_time=0.7)
+        back = Tex(r"back to 1, so the pattern repeats", font_size=26, color=BLUE).next_to(rows, DOWN, buff=0.25, aligned_edge=LEFT)
+        self.play(Indicate(rows[4][2], color=BLUE), FadeIn(back))
+        self.play(LaggedStart(*[AnimationGroup(FadeIn(d, scale=0.5), FadeIn(l)) for d, l in zip(dots[5:], labels[5:])], lag_ratio=0.15), run_time=1.6)
         braces = VGroup(*[BraceBetweenPoints(axes.c2p(k, -0.6), axes.c2p(k + 4, -0.6), direction=DOWN, color=BLUE) for k in (0, 4, 8)])
         r_lab = MathTex(r"\text{period } r = 4", font_size=34, color=BLUE).next_to(braces, DOWN, buff=0.1)
         self.play(LaggedStart(*[GrowFromCenter(b) for b in braces], lag_ratio=0.25), Write(r_lab), run_time=1.4)
-        self.wait(0.5)
-        gcds = VGroup(
-            MathTex(r"\gcd(7^{2}-1,\ 15) = \gcd(48,\ 15) = 3", font_size=34),
-            MathTex(r"\gcd(7^{2}+1,\ 15) = \gcd(50,\ 15) = 5", font_size=34),
-            MathTex(r"15 = 3 \times 5", font_size=44, color=YELLOW),
-        ).arrange(DOWN, buff=0.22, aligned_edge=LEFT).move_to([4.15, 0.1, 0])
-        bg = BackgroundRectangle(gcds, fill_opacity=0.9, buff=0.18)
-        self.play(FadeIn(bg), Write(gcds[0]), run_time=0.9)
-        self.play(Write(gcds[1]), run_time=0.9)
-        self.play(Write(gcds[2]), run_time=0.7)
-        verdict = Tex(r"Shor's algorithm finds $r$ fast for 2048-bit numbers too:\\RSA falls, and elliptic curves (discrete logarithms) fall the same way.",
-                      font_size=30, color=RED).to_edge(DOWN, buff=0.35)
+        quantum = VGroup(*[Tex(t, font_size=25, color=BLUE_B) for t in (
+            r"Finding $r$ is the only quantum step. For a 2048-bit $N$",
+            r"the pattern is far too long to walk through, but the",
+            r"quantum Fourier transform reads its period off directly.",
+        )]).arrange(DOWN, buff=0.08, aligned_edge=LEFT).next_to(back, DOWN, buff=0.35, aligned_edge=LEFT)
+        self.play(FadeIn(quantum))
+        self.wait(3)
+
+        # 4. why the period hands over the factors: a difference of squares and two gcds
+        self.play(*[FadeOut(m) for m in (sub, axes, x_lab, f_lab, dots, labels, braces, r_lab, table, back, quantum)])
+        head2 = Tex(r"Why the period gives the factors", font_size=38).move_to(head)
+        self.play(Transform(head, head2))
+        steps = VGroup(
+            MathTex(r"7^4 \bmod 15 = 1", r"\quad\Rightarrow\quad", r"7^4 - 1 = 2400 = 160 \times 15", font_size=34),
+            MathTex(r"7^4 - 1", r"= (7^2 - 1)(7^2 + 1)", r"= 48 \times 50", font_size=34),
+            Tex(r"15 divides $48 \times 50$ but neither 48 nor 50, so its factors are split between them", font_size=28),
+            Tex(r"gcd = greatest common divisor, quick on any computer (Euclid's algorithm)", font_size=26, color=GREY_A),
+            MathTex(r"\gcd(48,\ 15) = 3", r"\qquad", r"\gcd(50,\ 15) = 5", font_size=36),
+            MathTex(r"15 = 3 \times 5", font_size=50, color=YELLOW),
+        ).arrange(DOWN, buff=0.3).move_to([0, 0.15, 0])
+        steps[0][2].set_color(YELLOW)
+        steps[1][2].set_color(YELLOW)
+        diff = Tex(r"(difference of squares)", font_size=24, color=GREY_A).next_to(steps[1], RIGHT, buff=0.3)
+        VGroup(steps[1], diff).set_x(0)        # centre the row together with its note
+        self.play(Write(steps[0]), run_time=1.2)
+        self.wait(0.8)
+        self.play(Write(steps[1]), FadeIn(diff), run_time=1.2)
+        self.wait(0.8)
+        self.play(FadeIn(steps[2]))
+        self.wait(1.2)
+        self.play(FadeIn(steps[3]), Write(steps[4]), run_time=1.2)
+        self.play(Write(steps[5]), run_time=0.8)
+        self.wait(1.2)
+        verdict = Tex(r"Only the period needed a quantum computer, and Shor's algorithm\\"
+                      r"finds it fast for 2048-bit numbers too: RSA falls,\\"
+                      r"and elliptic curves (discrete logarithms) fall the same way.",
+                      font_size=27, color=RED).move_to([0, -3.05, 0])
         verdict.add_background_rectangle(opacity=0.9, buff=0.12)
         self.play(FadeIn(verdict))
-        self.wait(3)
+        self.wait(4)
 
 
 # %% scene LatticeLWE
