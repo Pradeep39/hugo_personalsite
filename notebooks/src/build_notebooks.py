@@ -25,9 +25,10 @@ POSTS = {
     "post3_higher_dimensions.py": "3. Higher Dimensional Systems of Linear Equations",
     "post4_four_subspaces.py": "4. Four Fundamental Subspaces",
     "post6_eigen_svd.py": "6. Eigenvalues, Eigenvectors and the Singular Value Decomposition",
+    "pqc_part6.py": "Private Cloud 6. Post-Quantum Cryptography for the Homelab",
 }
 
-# Where each scene is used on pradeepr.cloud (file names under static/files/linalg/).
+# Where each scene is used on pradeepr.cloud: file names under static/files/linalg/, or folder/file for other series.
 PUBLISHED = {}
 for line in open(os.path.join(HERE, "published.txt")):
     if line.strip() and not line.startswith("#"):
@@ -60,7 +61,7 @@ def build(src, title):
             used = PUBLISHED.get(name)
             md = f"### `{name}`" + (f"  \n{note}" if note else "")
             if used:
-                md += f"  \n*On the blog as* `static/files/linalg/{used}`"
+                md += f"  \n*On the blog as* `static/files/{used if '/' in used else 'linalg/' + used}`"
             body.append(new_markdown_cell(md))
             body.append(new_code_cell(f"%%manim {magic} {name}\n" + code.rstrip()))
             scenes.append(name)

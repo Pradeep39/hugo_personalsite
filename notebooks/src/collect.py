@@ -23,7 +23,7 @@ for line in open(os.path.join(HERE, "published.txt")):
 # scene -> source file, so renders older than their source are rejected as stale
 import re as _re
 src_of = {}
-for f in glob.glob(os.path.join(HERE, "post*.py")):
+for f in glob.glob(os.path.join(HERE, "post*.py")) + glob.glob(os.path.join(HERE, "pqc*.py")):
     for m in _re.finditer(r"# %% (?:scene|still) (\w+)", open(f).read()):
         src_of[m.group(1)] = f
 newest_common = os.path.getmtime(os.path.join(HERE, "common.py"))
@@ -32,6 +32,7 @@ done = 0
 stale = []
 for scene, target in published.items():
     dst = os.path.join(OUT, target)
+    os.makedirs(os.path.dirname(dst), exist_ok=True)            # e.g. out/private-cloud/
     if target.endswith(".png"):
         hits = sorted(glob.glob(os.path.join(BUILD, "*", "media", "images", "*", f"{scene}_ManimCE_*.png")))
         if hits:

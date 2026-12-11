@@ -1,0 +1,188 @@
+# %% [markdown]
+# # Part 6. Make the homelab post-quantum ready
+# Animations for the private-cloud series, Part 6: why today's public-key cryptography falls to a quantum computer,
+# why ML-KEM doesn't, and how the hybrid X25519MLKEM768 key exchange protects traffic today.
+# Run the setup cell first, then any scene cell.
+
+# %% scene FactoringVsShor
+class FactoringVsShor(Scene):
+    """RSA's hard problem: multiplying primes is easy, factoring the product is hard for a classical computer;
+    Shor's algorithm finds the period of a^x mod N instead, and the factors fall out (shown on N = 15, a = 7)."""
+
+    def construct(self):
+        title_card(self, r"Today: hard problems from number theory",
+                   r"multiplying two primes is easy, recovering them is hard")
+
+        # 1. multiplying is easy
+        mul = MathTex("61", r"\times", "53", "=", "3233", font_size=76)
+        mul[0].set_color(BLUE); mul[2].set_color(BLUE); mul[4].set_color(YELLOW)
+        mul.shift(UP * 2.1)
+        easy = Tex(r"easy: instant, even for primes with hundreds of digits", font_size=32, color=GREEN).next_to(mul, DOWN)
+        self.play(Write(mul[:3]), run_time=1)
+        self.play(Write(mul[3]), FadeIn(mul[4], shift=LEFT * 0.5), run_time=0.8)
+        self.play(FadeIn(easy))
+        self.wait(0.6)
+
+        # 2. factoring is hard: trial division, one candidate at a time
+        rev = MathTex("3233", "=", "?", r"\times", "?", font_size=76)
+        rev[0].set_color(YELLOW); rev[2].set_color(BLUE); rev[4].set_color(BLUE)
+        rev.shift(DOWN * 0.1)
+        hard = Tex(r"hard: test one candidate after another", font_size=32, color=RED).next_to(rev, DOWN)
+        self.play(FadeIn(rev, shift=DOWN * 0.3), FadeIn(hard))
+        primes = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53]
+
+        def trial(d):
+            ok = 3233 % d == 0
+            m = MathTex(rf"3233 \div {d}", r"\;\checkmark" if ok else r"\;\times", font_size=44)
+            m[1].set_color(GREEN if ok else RED)
+            return m.next_to(hard, DOWN, buff=0.45)
+
+        cur = trial(primes[0])
+        self.add(cur)
+        for d in primes[1:]:
+            nxt = trial(d)
+            self.play(Transform(cur, nxt), run_time=0.13 if d != 53 else 0.4)
+        found = MathTex("3233", "=", "61", r"\times", "53", font_size=76).move_to(rev)
+        found[0].set_color(YELLOW); found[2].set_color(BLUE); found[4].set_color(BLUE)
+        self.play(TransformMatchingTex(rev, found), run_time=0.8)
+        scale = Tex(r"for a 2048-bit RSA key, the best classical methods would need billions of years",
+                    font_size=30, color=GREY_A).to_edge(DOWN, buff=0.7)
+        self.play(FadeIn(scale))
+        self.wait(1.4)
+        self.play(*[FadeOut(m) for m in (mul, easy, found, hard, cur, scale)])
+
+        # 3. Shor's algorithm: find the period instead
+        head = Tex(r"A quantum computer changes the question: find the period", font_size=38).to_edge(UP, buff=0.5)
+        sub = MathTex(r"f(x) = 7^x \bmod 15", font_size=40, color=YELLOW).next_to(head, DOWN, buff=0.25)
+        axes = Axes(x_range=[0, 12, 1], y_range=[0, 15, 5], x_length=7.2, y_length=3.0,
+                    axis_config={"color": GREY_B, "include_numbers": False}).shift(LEFT * 2.6 + DOWN * 0.15)
+        vals = [pow(7, x, 15) for x in range(12)]
+        dots = VGroup(*[Dot(axes.c2p(x, v), color=YELLOW, radius=0.09) for x, v in enumerate(vals)])
+        labels = VGroup(*[MathTex(str(v), font_size=24, color=GREY_A).next_to(dots[x], UP, buff=0.1) for x, v in enumerate(vals)])
+        self.play(FadeIn(head), Write(sub), Create(axes))
+        self.play(LaggedStart(*[AnimationGroup(FadeIn(d, scale=0.5), FadeIn(l)) for d, l in zip(dots, labels)], lag_ratio=0.12), run_time=2.2)
+        braces = VGroup(*[BraceBetweenPoints(axes.c2p(k, -0.6), axes.c2p(k + 4, -0.6), direction=DOWN, color=BLUE) for k in (0, 4, 8)])
+        r_lab = MathTex(r"\text{period } r = 4", font_size=34, color=BLUE).next_to(braces, DOWN, buff=0.1)
+        self.play(LaggedStart(*[GrowFromCenter(b) for b in braces], lag_ratio=0.25), Write(r_lab), run_time=1.4)
+        self.wait(0.5)
+        gcds = VGroup(
+            MathTex(r"\gcd(7^{2}-1,\ 15) = \gcd(48,\ 15) = 3", font_size=34),
+            MathTex(r"\gcd(7^{2}+1,\ 15) = \gcd(50,\ 15) = 5", font_size=34),
+            MathTex(r"15 = 3 \times 5", font_size=44, color=YELLOW),
+        ).arrange(DOWN, buff=0.22, aligned_edge=LEFT).move_to([4.15, 0.1, 0])
+        bg = BackgroundRectangle(gcds, fill_opacity=0.9, buff=0.18)
+        self.play(FadeIn(bg), Write(gcds[0]), run_time=0.9)
+        self.play(Write(gcds[1]), run_time=0.9)
+        self.play(Write(gcds[2]), run_time=0.7)
+        verdict = Tex(r"Shor's algorithm finds $r$ fast for 2048-bit numbers too:\\RSA falls, and elliptic curves (discrete logarithms) fall the same way.",
+                      font_size=30, color=RED).to_edge(DOWN, buff=0.35)
+        verdict.add_background_rectangle(opacity=0.9, buff=0.12)
+        self.play(FadeIn(verdict))
+        self.wait(3)
+
+
+# %% scene LatticeLWE
+class LatticeLWE(Scene):
+    """ML-KEM's hard problem: a linear system A s = b is easy (elimination); add a little noise e and recovering s
+    becomes a closest-lattice-point problem, easy to see in 2D and believed hard in hundreds of dimensions."""
+
+    def construct(self):
+        title_card(self, r"ML-KEM: noisy linear algebra", r"Module Learning With Errors (NIST FIPS 203)")
+
+        clean = MathTex(r"A\,\vec s", "=", r"\vec b", font_size=60).shift(UP * 2.3 + LEFT * 3.2)
+        clean_note = Tex(r"elimination recovers $\vec s$\\(as in the Systems of Equations post)", font_size=28, color=GREEN).next_to(clean, DOWN)
+        noisy = MathTex(r"A\,\vec s", "+", r"\vec e", "=", r"\vec b", font_size=60).shift(UP * 2.3 + RIGHT * 3.0)
+        noisy[2].set_color(ORANGE)
+        noisy_note = Tex(r"a little noise $\vec e$:\\now it is a lattice problem", font_size=28, color=ORANGE).next_to(noisy, DOWN)
+        self.play(Write(clean), FadeIn(clean_note))
+        self.wait(0.6)
+        self.play(TransformFromCopy(clean, noisy), FadeIn(noisy_note))
+        self.wait(0.8)
+
+        # the lattice: every integer combination of two basis vectors
+        u, v = np.array([1.15, 0.25]), np.array([0.45, 0.95])
+        origin = np.array([-0.6, -1.75])
+        pts = []
+        for i in range(-9, 10):
+            for j in range(-6, 7):
+                p = origin + i * u + j * v
+                if -6.6 < p[0] < 6.6 and -3.25 < p[1] < 0.15:
+                    pts.append(p)
+        lattice = VGroup(*[Dot([*p, 0], radius=0.05, color=BLUE_B) for p in pts])
+        bu = Arrow([*origin, 0], [*(origin + u), 0], buff=0, color=GREEN, stroke_width=5, max_tip_length_to_length_ratio=0.25)
+        bv = Arrow([*origin, 0], [*(origin + v), 0], buff=0, color=RED, stroke_width=5, max_tip_length_to_length_ratio=0.25)
+        self.play(FadeIn(lattice, lag_ratio=0.01), GrowArrow(bu), GrowArrow(bv), run_time=1.4)
+        lab = Tex(r"lattice: every whole-number mix of two vectors", font_size=28).to_corner(DL, buff=0.3)
+        lab.add_background_rectangle(opacity=0.85, buff=0.1)
+        self.play(FadeIn(lab))
+
+        hidden = origin + 3 * u + 1 * v
+        target = hidden + np.array([0.21, -0.17])                      # a lattice point plus a little noise
+        star = Star(n=5, outer_radius=0.16, color=YELLOW, fill_opacity=1).move_to([*target, 0])
+        t_lab = MathTex(r"\vec b", font_size=36, color=YELLOW).next_to(star, UR, buff=0.05)
+        self.play(FadeIn(star, scale=0.4), Write(t_lab))
+        ring = Circle(radius=0.42, color=YELLOW, stroke_width=3).move_to([*target, 0])
+        near = Arrow([*target, 0], [*hidden, 0], buff=0.06, color=YELLOW, stroke_width=4, max_tip_length_to_length_ratio=0.35)
+        q2d = Tex(r"find the nearest lattice point: easy to see in 2D", font_size=30, color=YELLOW).to_corner(DR, buff=0.3)
+        q2d.add_background_rectangle(opacity=0.85, buff=0.1)
+        self.play(Create(ring), GrowArrow(near), FadeIn(q2d))
+        self.wait(1.2)
+
+        hard = Tex(r"ML-KEM-768: hundreds of dimensions, numbers mod 3329.\\"
+                   r"No known fast algorithm, classical or quantum.", font_size=34, color=GREEN)
+        hard.add_background_rectangle(opacity=0.92, buff=0.2)
+        hard.move_to([0, 0.75, 0])
+        self.play(FadeOut(q2d), FadeOut(clean_note), FadeOut(noisy_note), lattice.animate.set_opacity(0.6), FadeIn(hard, shift=UP * 0.2))
+        self.wait(3)
+
+
+# %% scene HybridKeyExchange
+class HybridKeyExchange(Scene):
+    """X25519MLKEM768: one TLS handshake runs both key exchanges and feeds both secrets into one session key, so an
+    attacker has to break both. A quantum computer breaks X25519; ML-KEM holds, and so does the key."""
+
+    def construct(self):
+        title_card(self, r"Hybrid key exchange: X25519MLKEM768", r"two key exchanges, one session key")
+
+        def party(name, x):
+            b = RoundedRectangle(width=2.3, height=3.4, corner_radius=0.2, color=GREY_B, fill_color=GREY_E, fill_opacity=1)
+            t = Tex(name, font_size=32).next_to(b, UP, buff=0.15)
+            return VGroup(b, t).move_to([x, 0.2, 0])
+
+        browser, envoy = party("browser", -5.6), party("Envoy Gateway", 0.4)
+        self.play(FadeIn(browser), FadeIn(envoy))
+
+        lanes = {}
+        for key, y, label, col in (("x", 1.0, r"X25519 (elliptic curve)", BLUE), ("m", -0.6, r"ML-KEM-768 (lattice)", GREEN)):
+            arr = DoubleArrow([-4.4, y, 0], [-0.8, y, 0], buff=0, color=col, stroke_width=5, tip_length=0.22)
+            lab = Tex(label, font_size=28, color=col).next_to(arr, UP, buff=0.1)
+            lanes[key] = VGroup(arr, lab)
+        self.play(GrowFromCenter(lanes["x"][0]), FadeIn(lanes["x"][1]))
+        self.play(GrowFromCenter(lanes["m"][0]), FadeIn(lanes["m"][1]))
+
+        k1 = MathTex("k_1", font_size=44, color=BLUE).move_to([2.25, 1.0, 0])
+        k2 = MathTex("k_2", font_size=44, color=GREEN).move_to([2.25, -0.6, 0])
+        self.play(FadeIn(k1, shift=RIGHT * 0.3), FadeIn(k2, shift=RIGHT * 0.3))
+        kdf = RoundedRectangle(width=1.4, height=1.0, corner_radius=0.15, color=WHITE).move_to([4.1, 0.2, 0])
+        kdf_t = Tex("KDF", font_size=30).move_to(kdf)
+        a1 = Arrow(k1.get_right(), kdf.get_left() + UP * 0.25, buff=0.12, color=BLUE, stroke_width=4)
+        a2 = Arrow(k2.get_right(), kdf.get_left() + DOWN * 0.25, buff=0.12, color=GREEN, stroke_width=4)
+        key = RoundedRectangle(width=1.7, height=0.8, corner_radius=0.15, color=YELLOW, fill_color=YELLOW, fill_opacity=0.25).move_to([6.1, 0.2, 0])
+        key_t = Tex("session key", font_size=26, color=YELLOW).move_to(key)
+        a3 = Arrow(kdf.get_right(), key.get_left(), buff=0.08, color=YELLOW, stroke_width=4)
+        self.play(GrowArrow(a1), GrowArrow(a2), Create(kdf), Write(kdf_t))
+        self.play(GrowArrow(a3), FadeIn(key), Write(key_t))
+        both = Tex(r"to read the traffic, an attacker must break both", font_size=32).to_edge(DOWN, buff=1.0)
+        self.play(FadeIn(both))
+        self.wait(1.2)
+
+        attacker = Tex(r"quantum computer + Shor's algorithm", font_size=30, color=RED).move_to([-2.6, 2.6, 0])
+        self.play(FadeIn(attacker, shift=DOWN * 0.2))
+        cross = Cross(lanes["x"][0], stroke_color=RED, stroke_width=8, scale_factor=0.6)
+        self.play(Create(cross), lanes["x"].animate.set_opacity(0.35), k1.animate.set_opacity(0.35))
+        holds = SurroundingRectangle(lanes["m"], color=GREEN, buff=0.1)
+        hold_t = Tex(r"ML-KEM holds", font_size=30, color=GREEN).next_to(holds, DOWN, buff=0.12)
+        self.play(Create(holds), FadeIn(hold_t), Indicate(k2, color=GREEN, scale_factor=1.3), Indicate(key, color=YELLOW, scale_factor=1.12))
+        safe = Tex(r"the session key stays secret, and recorded traffic stays private", font_size=32, color=YELLOW).move_to(both)
+        self.play(Transform(both, safe))
+        self.wait(3)

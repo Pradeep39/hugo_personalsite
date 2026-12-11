@@ -18,7 +18,12 @@ import json
 import re
 import sys
 
-BASE = "https://minio.pradeepr.cloud/mysite/public/files/linalg/"
+BASE = "https://minio.pradeepr.cloud/mysite/public/files/"
+
+
+def url(f):
+    """published.txt entries are under static/files/linalg/ unless they name their own folder (private-cloud/...)."""
+    return BASE + (f if "/" in f else "linalg/" + f)
 
 PLAY_IN_VIEW = """<script>
 (function () {
@@ -88,7 +93,7 @@ def main(argv):
                 players = [o for o in cell.outputs if f"<video {BASE}" in "".join(o.get("data", {}).get("text/plain", ""))]
                 if len(players) != 1:
                     raise SystemExit(f"{path}: {scene}: expected one linked player, found {len(players)}")
-                cell.outputs = [video_output(BASE + published[scene], scene) if o is players[0] else o for o in cell.outputs]
+                cell.outputs = [video_output(url(published[scene]), scene) if o is players[0] else o for o in cell.outputs]
                 n += 1
             nbformat.write(nb, path)
             print(f"{path}: {n} players rewritten", flush=True)
@@ -110,7 +115,7 @@ def main(argv):
             videos = [o for o in cell.outputs if "data:video/mp4" in json.dumps(o.get("data", {}))]
             if len(videos) != 1:
                 raise SystemExit(f"{path}: {scene}: expected one embedded video, found {len(videos)}")
-            cell.outputs = [video_output(BASE + published[scene], scene) if o is videos[0] else o for o in cell.outputs]
+            cell.outputs = [video_output(url(published[scene]), scene) if o is videos[0] else o for o in cell.outputs]
             linked += 1
         # the executor's own cell is gone, so renumber execution counts to stay sequential
         n = 0
