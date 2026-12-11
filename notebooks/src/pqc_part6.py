@@ -4,8 +4,26 @@
 # why ML-KEM doesn't, and how the hybrid X25519MLKEM768 key exchange protects traffic today.
 # Run the setup cell first, then any scene cell.
 
+# %% helper
+class PacedScene(Scene):
+    """Slower pacing for reading: every animation and every pause runs SLOW times longer, so the whole video is
+    the original played at 1/SLOW speed."""
+    SLOW = 4 / 3               # = the original videos played at 0.75x
+
+    def play(self, *anims, **kw):
+        from manim.animation.animation import prepare_animation
+        if "run_time" in kw:
+            kw["run_time"] *= self.SLOW
+        else:  # stretch each animation's own duration (Write, LaggedStart... pick theirs), never replace it
+            anims = [prepare_animation(a) for a in anims]
+            for a in anims:
+                a.run_time *= self.SLOW
+        super().play(*anims, **kw)
+    # No wait() override: Manim's Scene.wait() is itself a play(Wait(...)), so play() already stretches pauses.
+
+
 # %% scene FactoringVsShor
-class FactoringVsShor(Scene):
+class FactoringVsShor(PacedScene):
     """RSA's hard problem: multiplying primes is easy, factoring the product is hard for a classical computer;
     Shor's algorithm finds the period of a^x mod N instead, and the factors fall out (shown on N = 15, a = 7)."""
 
@@ -82,7 +100,7 @@ class FactoringVsShor(Scene):
 
 
 # %% scene LatticeLWE
-class LatticeLWE(Scene):
+class LatticeLWE(PacedScene):
     """ML-KEM's hard problem: a linear system A s = b is easy (elimination); add a little noise e and recovering s
     becomes a closest-lattice-point problem, easy to see in 2D and believed hard in hundreds of dimensions."""
 
@@ -137,7 +155,7 @@ class LatticeLWE(Scene):
 
 
 # %% scene HybridKeyExchange
-class HybridKeyExchange(Scene):
+class HybridKeyExchange(PacedScene):
     """X25519MLKEM768: one TLS handshake runs both key exchanges and feeds both secrets into one session key, so an
     attacker has to break both. A quantum computer breaks X25519; ML-KEM holds, and so does the key."""
 
