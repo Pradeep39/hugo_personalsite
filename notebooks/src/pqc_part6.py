@@ -154,6 +154,96 @@ class LatticeLWE(PacedScene):
         self.wait(3)
 
 
+# %% scene TLSHandshake
+class TLSHandshake(PacedScene):
+    """Today's key exchange as a sequence diagram: a TLS 1.3 handshake with X25519. Both sides send public shares,
+    compute the same secret S without sending it, the certificate's signature proves the server, and the traffic is
+    encrypted with keys derived from S. An eavesdropper records everything that crosses the wire."""
+
+    def construct(self):
+        title_card(self, r"How today's key exchange works", r"a TLS 1.3 handshake with X25519 (elliptic-curve Diffie-Hellman)")
+        XL, XR, TOP, BOT = -4.3, 4.3, 3.05, -1.75
+
+        def head(name, x, w=2.9):
+            b = RoundedRectangle(width=w, height=0.7, corner_radius=0.15, color=GREY_B, fill_color=GREY_E, fill_opacity=1)
+            return VGroup(b, Tex(name, font_size=28).move_to(b)).move_to([x, 3.45, 0])
+
+        def life(x):
+            return DashedLine([x, TOP, 0], [x, BOT, 0], color=GREY_C, dash_length=0.12)
+
+        def msg(y, left_to_right, label, color=WHITE, both=False):
+            a, b = ([XL, y, 0], [XR, y, 0]) if left_to_right else ([XR, y, 0], [XL, y, 0])
+            arr = (DoubleArrow(a, b, buff=0.05, color=color, stroke_width=5, tip_length=0.22) if both
+                   else Arrow(a, b, buff=0.05, color=color, stroke_width=5, max_tip_length_to_length_ratio=0.03))
+            lab = Tex(label, font_size=27, color=color).next_to(arr, UP, buff=0.08)
+            return arr, lab
+
+        def note(x_side, y, *lines, color=GREY_A):
+            g = VGroup(*[Tex(l, font_size=23, color=color) for l in lines]).arrange(DOWN, buff=0.06)
+            return g.move_to([x_side, y, 0])
+
+        browser, server = head("browser", XL), head("server: pradeepr.cloud", XR, 3.6)
+        self.play(FadeIn(browser), FadeIn(server), Create(life(XL)), Create(life(XR)))
+
+        # the eavesdropper's record, filled in as messages cross the wire
+        rec_box = RoundedRectangle(width=8.6, height=0.95, corner_radius=0.15, color=RED_D).move_to([0, -2.45, 0])
+        rec_title = Tex(r"an eavesdropper records:", font_size=24, color=RED_C).move_to([0, -2.17, 0])
+        self.play(Create(rec_box), FadeIn(rec_title))
+        rec = VGroup()
+
+        def record(tex):
+            item = MathTex(tex, font_size=30, color=RED_B)
+            if len(rec):
+                item.next_to(rec[-1], RIGHT, buff=0.45)
+            else:
+                item.move_to([-3.6, -2.62, 0])
+            rec.add(item)
+            return item
+
+        # 1. ClientHello with the browser's public share
+        na = note(-6.05, 2.5, r"picks secret $a$", r"$A = a \cdot G$")
+        self.play(FadeIn(na))
+        arr, lab = msg(2.3, True, r"ClientHello: key share $A$", BLUE)
+        self.play(GrowArrow(arr), FadeIn(lab))
+        self.play(FadeIn(record("A"), shift=DOWN * 0.3))
+
+        # 2. ServerHello with the server's public share
+        nb = note(6.05, 1.7, r"picks secret $b$", r"$B = b \cdot G$")
+        self.play(FadeIn(nb))
+        arr, lab = msg(1.45, False, r"ServerHello: key share $B$", BLUE)
+        self.play(GrowArrow(arr), FadeIn(lab))
+        self.play(FadeIn(record("B"), shift=DOWN * 0.3))
+
+        # 3. both sides compute the same secret, which is never sent
+        sa = MathTex(r"S = a \cdot B", font_size=34, color=YELLOW).move_to([-6.05, 0.65, 0])
+        sb = MathTex(r"S = b \cdot A", font_size=34, color=YELLOW).move_to([6.05, 0.65, 0])
+        same = Tex(r"both get the same $S = ab \cdot G$: it never crosses the network", font_size=27, color=YELLOW).move_to([0, 0.65, 0])
+        self.play(Write(sa), Write(sb))
+        self.play(FadeIn(same))
+        self.wait(0.8)
+
+        # 4. the certificate proves who answered: the server signs the handshake
+        arr, lab = msg(-0.4, False, r"certificate + signature over the handshake", GREEN)
+        self.play(GrowArrow(arr), FadeIn(lab))
+        nc = note(-6.05, -0.4, r"checks it with", r"Let's Encrypt", r"(Part 3)", color=GREEN)
+        self.play(FadeIn(nc), FadeIn(record(r"\text{certificate}"), shift=DOWN * 0.3))
+
+        # 5. the traffic, encrypted with session keys derived from S
+        arr, lab = msg(-1.3, True, r"application data, encrypted with session keys from $S$ (AES-GCM)", YELLOW, both=True)
+        self.play(GrowFromCenter(arr), FadeIn(lab))
+        self.play(FadeIn(record(r"\text{ciphertext}"), shift=DOWN * 0.3))
+        self.wait(1)
+
+        # the catch: everything rests on a staying hidden inside A
+        catch = Tex(r"Shor's algorithm recovers $a$ from $A$ (the elliptic-curve discrete logarithm),\\"
+                    r"and one recovered secret unlocks the whole recorded session",
+                    font_size=24, color=RED).move_to([0, -3.45, 0])
+        catch.add_background_rectangle(opacity=0.9, buff=0.08)
+        self.play(Indicate(rec[0], color=RED, scale_factor=1.4), FadeIn(catch))
+        self.wait(3)
+
+
+
 # %% scene HybridKeyExchange
 class HybridKeyExchange(PacedScene):
     """X25519MLKEM768: one TLS handshake runs both key exchanges and feeds both secrets into one session key, so an
