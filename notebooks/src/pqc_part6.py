@@ -234,13 +234,29 @@ class TLSHandshake(PacedScene):
         self.play(FadeIn(record(r"\text{ciphertext}"), shift=DOWN * 0.3))
         self.wait(1)
 
-        # the catch: everything rests on a staying hidden inside A
-        catch = Tex(r"Shor's algorithm recovers $a$ from $A$ (the elliptic-curve discrete logarithm),\\"
-                    r"and one recovered secret unlocks the whole recorded session",
-                    font_size=24, color=RED).move_to([0, -3.45, 0])
-        catch.add_background_rectangle(opacity=0.9, buff=0.08)
-        self.play(Indicate(rec[0], color=RED, scale_factor=1.4), FadeIn(catch))
-        self.wait(3)
+        # the catch, "harvest now, decrypt later": the record is kept, and Shor's algorithm opens it later.
+        # Dim the diagram and put the explanation mid-screen, clear of the video player's controls when paused.
+        keep = {rec_box, rec_title, *rec}
+        self.play(*[m.animate.set_opacity(0.22) for m in self.mobjects if m not in keep], run_time=0.8)
+        harvest = Tex(r"harvest now: everything that crossed the wire is kept", font_size=24, color=RED_C).move_to(rec_title)
+        self.play(Transform(rec_title, harvest))
+        hn = Tex(r"``Harvest now, decrypt later''", font_size=42, color=RED)
+        steps = VGroup(
+            Tex(r"\textbf{Harvest now:} record $A$, $B$ and the ciphertext today.", font_size=29),
+            Tex(r"\textbf{Decrypt later:} Shor's algorithm recovers the secret $a$ from $A = a \cdot G$.", font_size=29),
+            Tex(r"($G$ is a public constant; this is the elliptic-curve discrete logarithm.)", font_size=24, color=GREY_A),
+            Tex(r"Then $S = a \cdot B$ gives the session keys, and the whole recording decrypts.", font_size=29),
+        ).arrange(DOWN, aligned_edge=LEFT, buff=0.22)
+        panel = VGroup(hn, steps).arrange(DOWN, buff=0.4).move_to([0, 0.75, 0])
+        bg = BackgroundRectangle(panel, fill_opacity=0.94, buff=0.3)
+        frame = SurroundingRectangle(panel, color=RED_D, buff=0.3, corner_radius=0.15)
+        self.play(FadeIn(bg), Create(frame), FadeIn(hn, shift=DOWN * 0.2))
+        self.play(FadeIn(steps[0]), *[Indicate(rec[i], color=RED, scale_factor=1.3) for i in (0, 1, 3)])
+        self.wait(1)
+        self.play(FadeIn(steps[1]), FadeIn(steps[2]), Indicate(rec[0], color=RED, scale_factor=1.5))
+        self.wait(1.2)
+        self.play(FadeIn(steps[3]), Indicate(rec[1], color=RED, scale_factor=1.3), Indicate(rec[3], color=RED, scale_factor=1.3))
+        self.wait(4)
 
 
 
