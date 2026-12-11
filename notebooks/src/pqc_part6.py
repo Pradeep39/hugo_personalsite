@@ -100,23 +100,23 @@ class FactoringVsShor(PacedScene):
         for x in range(5):
             self.play(FadeIn(rows[x], shift=LEFT * 0.2), FadeIn(dots[x], scale=0.5), FadeIn(labels[x]), run_time=0.7)
         back = Tex(r"back to 1, so the pattern repeats", font_size=26, color=BLUE).next_to(rows, DOWN, buff=0.25, aligned_edge=LEFT)
-        self.play(Indicate(rows[4][2], color=BLUE), FadeIn(back))
-        self.play(LaggedStart(*[AnimationGroup(FadeIn(d, scale=0.5), FadeIn(l)) for d, l in zip(dots[5:], labels[5:])], lag_ratio=0.15), run_time=1.6)
+        self.play(Indicate(rows[4][2], color=BLUE), FadeIn(back), run_time=0.7)
+        self.play(LaggedStart(*[AnimationGroup(FadeIn(d, scale=0.5), FadeIn(l)) for d, l in zip(dots[5:], labels[5:])], lag_ratio=0.15), run_time=0.9)
         braces = VGroup(*[BraceBetweenPoints(axes.c2p(k, -0.6), axes.c2p(k + 4, -0.6), direction=DOWN, color=BLUE) for k in (0, 4, 8)])
         r_lab = MathTex(r"\text{period } r = 4", font_size=34, color=BLUE).next_to(braces, DOWN, buff=0.1)
-        self.play(LaggedStart(*[GrowFromCenter(b) for b in braces], lag_ratio=0.25), Write(r_lab), run_time=1.4)
+        self.play(LaggedStart(*[GrowFromCenter(b) for b in braces], lag_ratio=0.25), Write(r_lab), run_time=0.9)
         quantum = VGroup(*[Tex(t, font_size=25, color=BLUE_B) for t in (
             r"Finding $r$ is the only quantum step. For a 2048-bit $N$",
             r"the pattern is far too long to walk through, but the",
             r"quantum Fourier transform reads its period off directly.",
         )]).arrange(DOWN, buff=0.08, aligned_edge=LEFT).next_to(back, DOWN, buff=0.35, aligned_edge=LEFT)
-        self.play(FadeIn(quantum))
-        self.wait(3)
+        self.play(FadeIn(quantum), run_time=0.7)
+        self.wait(1.8)
 
         # 4. why the period hands over the factors: a difference of squares and two gcds
-        self.play(*[FadeOut(m) for m in (sub, axes, x_lab, f_lab, dots, labels, braces, r_lab, table, back, quantum)])
         head2 = Tex(r"Why the period gives the factors", font_size=38).move_to(head)
-        self.play(Transform(head, head2))
+        self.play(*[FadeOut(m) for m in (sub, axes, x_lab, f_lab, dots, labels, braces, r_lab, table, back, quantum)],
+                  Transform(head, head2), run_time=0.8)
         steps = VGroup(
             MathTex(r"7^4 \bmod 15 = 1", r"\quad\Rightarrow\quad", r"7^4 - 1 = 2400 = 160 \times 15", font_size=34),
             MathTex(r"7^4 - 1", r"= (7^2 - 1)(7^2 + 1)", r"= 48 \times 50", font_size=34),
@@ -129,22 +129,22 @@ class FactoringVsShor(PacedScene):
         steps[1][2].set_color(YELLOW)
         diff = Tex(r"(difference of squares)", font_size=24, color=GREY_A).next_to(steps[1], RIGHT, buff=0.3)
         VGroup(steps[1], diff).set_x(0)        # centre the row together with its note
-        self.play(Write(steps[0]), run_time=1.2)
-        self.wait(0.8)
-        self.play(Write(steps[1]), FadeIn(diff), run_time=1.2)
-        self.wait(0.8)
-        self.play(FadeIn(steps[2]))
-        self.wait(1.2)
-        self.play(FadeIn(steps[3]), Write(steps[4]), run_time=1.2)
-        self.play(Write(steps[5]), run_time=0.8)
-        self.wait(1.2)
+        self.play(Write(steps[0]), run_time=0.9)
+        self.wait(0.4)
+        self.play(Write(steps[1]), FadeIn(diff), run_time=0.9)
+        self.wait(0.4)
+        self.play(FadeIn(steps[2]), run_time=0.6)
+        self.wait(0.6)
+        self.play(FadeIn(steps[3]), Write(steps[4]), run_time=0.9)
+        self.play(Write(steps[5]), run_time=0.6)
+        self.wait(0.4)
         verdict = Tex(r"Only the period needed a quantum computer, and Shor's algorithm\\"
                       r"finds it fast for 2048-bit numbers too: RSA falls,\\"
                       r"and elliptic curves (discrete logarithms) fall the same way.",
                       font_size=27, color=RED).move_to([0, -3.05, 0])
         verdict.add_background_rectangle(opacity=0.9, buff=0.12)
-        self.play(FadeIn(verdict))
-        self.wait(4)
+        self.play(FadeIn(verdict), run_time=0.7)
+        self.wait(2.5)
 
 
 # %% scene LatticeLWE
