@@ -27,13 +27,15 @@ A sufficiently large quantum computer, one that experts call *cryptographically 
 
 ### What post-quantum cryptography changes
 
-Post-quantum algorithms replace factoring and discrete logarithms with problems that are believed to be hard for conventional and quantum computers alike. Three of NIST's four first algorithms are built on *structured lattices*, and the fourth on hash functions:
+Post-quantum algorithms replace factoring and discrete logarithms with problems that are believed to be hard for conventional and quantum computers alike. NIST published its first three post-quantum standards in August 2024: two are built on *structured lattices*, and the third on hash functions. Two more algorithms have been [selected](https://csrc.nist.gov/projects/post-quantum-cryptography), but their standards are still being written:
 
 | Standard | Algorithm | Used for |
 |---|---|---|
 | [FIPS 203](https://csrc.nist.gov/pubs/fips/203/final) | ML-KEM (lattices) | key exchange: agreeing on a secret key |
 | [FIPS 204](https://csrc.nist.gov/pubs/fips/204/final) | ML-DSA (lattices) | digital signatures, e.g. certificates |
 | [FIPS 205](https://csrc.nist.gov/pubs/fips/205/final) | SLH-DSA (hash functions) | digital signatures, as a backup built on different math |
+| ⚠️ ***not a standard yet*** | Falcon (lattices) | digital signatures, smaller than ML-DSA's |
+| ⚠️ ***not a standard yet*** | HQC (error-correcting codes) | key exchange, as a backup to ML-KEM built on different math |
 
 ML-KEM's hard problem will look familiar to readers of my [linear algebra series]({{< relref "posts/Math Foundations for AI/Linear Algebra/Systems of Equations/index.md" >}}). A system of linear equations $A\vec s = \vec b$ is easy: elimination recovers $\vec s$. Add a little noise, $A\vec s + \vec e = \vec b$, and recovering $\vec s$ becomes the problem of finding the nearest point of a lattice. In two dimensions you can see the answer; in the hundreds of dimensions ML-KEM uses, there is no known fast algorithm, classical or quantum.
 
