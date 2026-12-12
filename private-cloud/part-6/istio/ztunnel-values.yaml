@@ -1,0 +1,4 @@
+# ztunnel: one per node. 1.32.1 picks X25519 between ztunnels unless COMPLIANCE_POLICY=pqc is set
+# (the default flips to X25519MLKEM768 with rustls 0.23.48, istio/ztunnel#2310, after 1.32.1).
+env:
+  COMPLIANCE_POLICY: pqc

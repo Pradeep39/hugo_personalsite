@@ -1,0 +1,2 @@
+# Istio 1.32.1 control plane, ambient mode
+profile: ambient

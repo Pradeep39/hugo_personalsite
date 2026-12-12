@@ -1,0 +1,2 @@
+# istio-cni node agent: chained after Flannel (10-flannel.conflist), redirects enrolled pods' traffic to ztunnel
+profile: ambient

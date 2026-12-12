@@ -8,6 +8,7 @@ pair of nodes.
 |---|---|
 | `wg-precheck.yaml` | Step 2a: a throwaway DaemonSet that checks every node can create a WireGuard device |
 | `rosenpass.yaml` | Step 2d: namespace, RBAC, the `rosenpass-scripts` ConfigMap and the Rosenpass DaemonSet |
+| `istio/` | Addendum: Istio ambient mesh, mutual TLS between services with a post-quantum key exchange |
 
 The three scripts live inside `rosenpass.yaml`, in the `rosenpass-scripts` ConfigMap, and are mounted at `/scripts`:
 
