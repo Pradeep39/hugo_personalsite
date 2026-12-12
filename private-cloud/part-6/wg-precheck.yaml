@@ -1,0 +1,19 @@
+# Step 2a of Part 6: prove every node can create a WireGuard device before switching Flannel's backend.
+# Creates and deletes a test device inside each pod's own network namespace; the node's interfaces are untouched.
+#   kubectl apply -f wg-precheck.yaml
+#   kubectl -n kube-flannel logs -l app=wg-precheck      # expect one "wg-module=ok" per node
+#   kubectl delete -f wg-precheck.yaml
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: wg-precheck, namespace: kube-flannel}
+spec:
+  selector: {matchLabels: {app: wg-precheck}}
+  template:
+    metadata: {labels: {app: wg-precheck}}
+    spec:
+      tolerations: [{operator: Exists}]     # every node, including the control plane and the GPU node
+      containers:
+      - name: wgmod
+        image: ghcr.io/flannel-io/flannel:v0.28.1
+        securityContext: {capabilities: {add: [NET_ADMIN]}}
+        command: ["sh", "-c", "ip link add wgtest type wireguard && echo wg-module=ok && ip link del wgtest || echo wg-module=FAIL; sleep 3600"]

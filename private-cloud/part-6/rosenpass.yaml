@@ -1,0 +1,255 @@
+# Rosenpass on every node: a post-quantum key exchange that feeds Flannel's WireGuard device (flannel-wg)
+# a fresh pre-shared key (PSK) about every two minutes. WireGuard mixes the PSK into its own handshake, so
+# breaking the tunnel needs both WireGuard's X25519 and Rosenpass's post-quantum exchange to fall.
+#
+# Three stock images, no custom build; the logic lives in the ConfigMap below.
+#   rosenpass   ghcr.io/rosenpass/rosenpass (main @ e8356f6, pinned by digest: the v0.2.3 release has no
+#               ARM Linux build). Runs `rosenpass exchange-config`, writes each key to /run/rosenpass/keys/<node>.
+#   controller  python: publishes this node's Rosenpass public key (ConfigMap rosenpass-pk-<node>) and builds
+#               the Rosenpass config from the other nodes' keys + Flannel's node annotations (IP, WireGuard key).
+#   psk         the Flannel image (it ships `wg`), NET_ADMIN: copies each new key into flannel-wg for that peer.
+#               It never creates peers (Flannel owns them) and it re-applies keys after Flannel recreates the device.
+# Rosenpass listens on UDP 51822 on every node (WireGuard itself is on 51820).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rosenpass
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: rosenpass, namespace: rosenpass}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: rosenpass-read-nodes}
+rules:
+- apiGroups: [""]
+  resources: [nodes]
+  verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: rosenpass-read-nodes}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: rosenpass-read-nodes}
+subjects: [{kind: ServiceAccount, name: rosenpass, namespace: rosenpass}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: rosenpass-public-keys, namespace: rosenpass}
+rules:
+- apiGroups: [""]
+  resources: [configmaps]
+  verbs: [get, list, create, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: rosenpass-public-keys, namespace: rosenpass}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: rosenpass-public-keys}
+subjects: [{kind: ServiceAccount, name: rosenpass, namespace: rosenpass}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: rosenpass-scripts, namespace: rosenpass}
+data:
+  run-rosenpass.sh: |
+    # Generate this node's keypair once (kept in /var/lib/rosenpass on the host), then run Rosenpass and
+    # restart it whenever the controller rewrites the config or a peer's public key changes.
+    set -u
+    S=/var/lib/rosenpass R=/run/rosenpass
+    mkdir -p $R/keys $R/peers
+    if [ ! -s $S/sk ] || [ ! -s $S/pk ]; then
+      rosenpass gen-keys --secret-key $S/sk --public-key $S/pk --force && echo "generated a new Rosenpass keypair"
+    fi
+    pid="" last=""
+    while :; do
+      if [ -s $R/config.toml ]; then
+        cur=$(cat $R/config.toml $R/peers/*.pk 2>/dev/null | sha256sum | cut -c1-16)
+        if [ "$cur" != "$last" ] || ! kill -0 "$pid" 2>/dev/null; then
+          if [ -n "$pid" ]; then kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; fi
+          echo "$(date +%T) starting rosenpass: $(grep -c '^\[\[peers\]\]' $R/config.toml) peers, config $cur"
+          rosenpass exchange-config $R/config.toml &
+          pid=$! last=$cur
+        fi
+      fi
+      sleep 5
+    done
+  apply-psk.sh: |
+    # Copy each Rosenpass key into flannel-wg as that peer's pre-shared key. Keys are compared, never printed.
+    R=/run/rosenpass DEV=flannel-wg
+    while :; do
+      if [ -s $R/peers.map ] && ip link show $DEV >/dev/null 2>&1; then
+        peers=$(wg show $DEV peers)
+        psks=$(wg show $DEV preshared-keys)
+        while read -r node wgpk; do
+          f=$R/keys/$node
+          [ -s "$f" ] || continue
+          case "$peers" in *"$wgpk"*) ;; *) continue ;; esac      # only peers Flannel created
+          want=$(cat "$f")
+          have=$(printf '%s\n' "$psks" | awk -v k="$wgpk" '$1==k {print $2}')
+          if [ "$want" != "$have" ]; then
+            wg set $DEV peer "$wgpk" preshared-key "$f" && echo "$(date +%T) $node: new post-quantum PSK applied"
+          fi
+        done < $R/peers.map
+      fi
+      sleep 2
+    done
+  controller.py: |
+    """Publish this node's Rosenpass public key and build the Rosenpass config for the other nodes."""
+    import base64, json, os, ssl, time, urllib.error, urllib.request
+
+    NODE, NS = os.environ["NODE_NAME"], os.environ["POD_NAMESPACE"]
+    PORT = os.environ.get("RP_PORT", "51822")
+    STATE, RUN = "/var/lib/rosenpass", "/run/rosenpass"
+    SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+    # The API server's ClusterIP goes through kube-proxy to the control plane's host address, not the overlay.
+    API = f"https://{os.environ['KUBERNETES_SERVICE_HOST']}:{os.environ['KUBERNETES_SERVICE_PORT']}"
+    CTX = ssl.create_default_context(cafile=SA + "/ca.crt")
+    LABEL, NODE_ANN = "app.kubernetes.io/name=rosenpass-public-key", "rosenpass.pradeepr.cloud/node"
+    FL = "flannel.alpha.coreos.com/"
+
+    # Lists ask for metadata only (names, annotations, resourceVersions: a few KB). Each public key ConfigMap is
+    # ~700 KB, so listing them in full every round cost ~24 Mb/s across the cluster; now a key is fetched only when
+    # its resourceVersion changes.
+    META = "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1"
+    seen = {}       # node -> (resourceVersion, public key, base64)
+
+    def api(method, path, body=None, accept="application/json"):
+        req = urllib.request.Request(API + path, method=method,
+                                     data=None if body is None else json.dumps(body).encode(),
+                                     headers={"Authorization": "Bearer " + open(SA + "/token").read(),
+                                              "Content-Type": "application/json", "Accept": accept})
+        try:
+            with urllib.request.urlopen(req, context=CTX, timeout=15) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return None
+            raise
+
+    def write_if_changed(path, data):
+        try:
+            if open(path, "rb").read() == data:
+                return False
+        except FileNotFoundError:
+            pass
+        with open(path + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(path + ".tmp", path)
+        return True
+
+    def publish():
+        pk = base64.b64encode(open(STATE + "/pk", "rb").read()).decode()
+        name = "rosenpass-pk-" + NODE
+        body = {"apiVersion": "v1", "kind": "ConfigMap", "binaryData": {"pk": pk},
+                "metadata": {"name": name, "namespace": NS, "annotations": {NODE_ANN: NODE},
+                             "labels": {"app.kubernetes.io/name": "rosenpass-public-key"}}}
+        cur = api("GET", f"/api/v1/namespaces/{NS}/configmaps/{name}")
+        if cur is None:
+            api("POST", f"/api/v1/namespaces/{NS}/configmaps", body)
+            print("published this node's Rosenpass public key", flush=True)
+        elif cur.get("binaryData", {}).get("pk") != pk:
+            body["metadata"]["resourceVersion"] = cur["metadata"]["resourceVersion"]
+            api("PUT", f"/api/v1/namespaces/{NS}/configmaps/{name}", body)
+            print("updated this node's Rosenpass public key", flush=True)
+
+    def reconcile():
+        keys = {}
+        for c in api("GET", f"/api/v1/namespaces/{NS}/configmaps?labelSelector={LABEL}", accept=META)["items"]:
+            md = c["metadata"]
+            node, rv = md.get("annotations", {}).get(NODE_ANN), md["resourceVersion"]
+            if seen.get(node, (None,))[0] != rv:
+                full = api("GET", f"/api/v1/namespaces/{NS}/configmaps/{md['name']}")
+                seen[node] = (rv, full.get("binaryData", {}).get("pk"))
+            keys[node] = seen[node][1]
+        if NODE not in keys:          # our own key went missing: publish it again
+            publish()
+        peers = []
+        for n in api("GET", "/api/v1/nodes", accept=META)["items"]:
+            name, ann = n["metadata"]["name"], n["metadata"].get("annotations", {})
+            if name == NODE or ann.get(FL + "backend-type") != "wireguard" or not keys.get(name):
+                continue
+            try:
+                wgpk = json.loads(ann.get(FL + "backend-data") or "{}").get("PublicKey")
+            except ValueError:
+                wgpk = None
+            ip = ann.get(FL + "public-ip")
+            if wgpk and ip:
+                write_if_changed(f"{RUN}/peers/{name}.pk", base64.b64decode(keys[name]))
+                peers.append((name, ip, wgpk))
+        peers.sort()
+        cfg = [f'public_key = "{STATE}/pk"', f'secret_key = "{STATE}/sk"',
+               f'listen = ["0.0.0.0:{PORT}"]', 'verbosity = "Quiet"']
+        # One initiator per pair: only the node whose name sorts first knows the other's endpoint; the other
+        # side answers and learns the address from the first message. When both sides initiated, two nodes that
+        # started in the same second kept colliding every rekey and ended up with different keys.
+        for name, ip, _ in peers:
+            cfg += ["", "[[peers]]", f'public_key = "{RUN}/peers/{name}.pk"']
+            if NODE < name:
+                cfg.append(f'endpoint = "{ip}:{PORT}"')
+            cfg.append(f'key_out = "{RUN}/keys/{name}"')
+        # peers.map first, so the PSK applier knows every peer before Rosenpass writes a key for it
+        changed = write_if_changed(RUN + "/peers.map", "".join(f"{n} {k}\n" for n, _, k in peers).encode())
+        changed |= write_if_changed(RUN + "/config.toml", ("\n".join(cfg) + "\n").encode())
+        if changed:
+            print(f"{time.strftime('%T')} config: {len(peers)} peers ({', '.join(p[0] for p in peers)})", flush=True)
+
+    os.makedirs(RUN + "/peers", exist_ok=True)
+    os.makedirs(RUN + "/keys", exist_ok=True)
+    while not os.path.exists(STATE + "/pk"):
+        time.sleep(2)
+    published = False
+    while True:
+        try:
+            if not published:
+                publish()
+                published = True
+            reconcile()
+        except Exception as e:      # keep the last good config; try again next round
+            print("reconcile failed:", e, flush=True)
+        time.sleep(30)
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: rosenpass, namespace: rosenpass, labels: {app: rosenpass}}
+spec:
+  selector: {matchLabels: {app: rosenpass}}
+  updateStrategy: {type: RollingUpdate, rollingUpdate: {maxUnavailable: 1}}
+  template:
+    metadata: {labels: {app: rosenpass}}
+    spec:
+      hostNetwork: true
+      priorityClassName: system-node-critical
+      serviceAccountName: rosenpass
+      tolerations: [{operator: Exists}]
+      containers:
+      - name: rosenpass
+        image: ghcr.io/rosenpass/rosenpass@sha256:d1cce59415d49d091aa84b92114a0d3edf1c0f207d3a86c4d7e9b97f335a1f74
+        command: ["sh", "/scripts/run-rosenpass.sh"]
+        resources: {requests: {cpu: 10m, memory: 32Mi}, limits: {memory: 256Mi}}
+        volumeMounts:
+        - {name: state, mountPath: /var/lib/rosenpass}
+        - {name: run, mountPath: /run/rosenpass}
+        - {name: scripts, mountPath: /scripts}
+      - name: controller
+        image: python:3.14-slim-trixie
+        command: ["python3", "-u", "/scripts/controller.py"]
+        env:
+        - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+        - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
+        resources: {requests: {cpu: 5m, memory: 24Mi}, limits: {memory: 128Mi}}
+        volumeMounts:
+        - {name: state, mountPath: /var/lib/rosenpass, readOnly: true}
+        - {name: run, mountPath: /run/rosenpass}
+        - {name: scripts, mountPath: /scripts}
+      - name: psk
+        image: ghcr.io/flannel-io/flannel:v0.28.1
+        command: ["sh", "/scripts/apply-psk.sh"]
+        securityContext: {capabilities: {drop: [ALL], add: [NET_ADMIN]}}
+        resources: {requests: {cpu: 5m, memory: 8Mi}, limits: {memory: 64Mi}}
+        volumeMounts:
+        - {name: run, mountPath: /run/rosenpass, readOnly: true}
+        - {name: scripts, mountPath: /scripts}
+      volumes:
+      - {name: state, hostPath: {path: /var/lib/rosenpass, type: DirectoryOrCreate}}
+      - {name: run, emptyDir: {medium: Memory}}
+      - {name: scripts, configMap: {name: rosenpass-scripts}}
