@@ -8,6 +8,7 @@ pair of nodes.
 |---|---|
 | `wg-precheck.yaml` | Step 2a: a throwaway DaemonSet that checks every node can create a WireGuard device |
 | `rosenpass.yaml` | Step 2d: namespace, RBAC, the `rosenpass-scripts` ConfigMap and the Rosenpass DaemonSet |
+| `pq-inventory.py` | Step 1, reusable: inventories every encrypted path in a cluster with kubectl and reports which negotiate a post-quantum key exchange (`./pq-inventory.py --out report.md`) |
 | `istio/` | Addendum: Istio ambient mesh, mutual TLS between services with a post-quantum key exchange |
 
 The three scripts live inside `rosenpass.yaml`, in the `rosenpass-scripts` ConfigMap, and are mounted at `/scripts`:
