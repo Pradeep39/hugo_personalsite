@@ -260,7 +260,10 @@ A Cloudflare Tunnel is often suggested as a shortcut to post-quantum security, a
 
 Congratulations! If you have followed along, you know how post-quantum ready your own private cloud is, and in my case the answer is: more than I expected, and the one gap the inventory found is now closed. Keep watching this space!
 
-### Addendum: mutual TLS between services with an Istio ambient mesh
+
+---
+
+## Addendum: mutual TLS between services with an Istio ambient mesh  ( Dec 12, 2026)
 
 Step 2 left one caveat: the services themselves still speak plain HTTP. The tunnel protects the path between nodes, but traffic between two pods on the same node is readable there, and nothing proves to oauth2-proxy that it is really talking to Dex. A service mesh closes both gaps without changing a single application.
 
