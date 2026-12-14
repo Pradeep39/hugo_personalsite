@@ -94,29 +94,130 @@ Flannel, the cluster's pod network, has a WireGuard backend that encrypts all po
 
 The division of labour is the same hybrid idea as X25519MLKEM768 in the browser. WireGuard brings the fast, battle-tested classic security, Rosenpass brings the post-quantum security, and an attacker has to break both to read the traffic. Rosenpass also fails closed: if two machines stop completing exchanges, after three minutes it overwrites their key with random bytes, so the tunnel stops instead of quietly carrying on with classic protection only.
 
-#### Switching Flannel to WireGuard without dropping traffic
+#### Step 2a: Check that every node can run WireGuard
 
-One line in Flannel's ConfigMap (`kube-flannel-cfg` in the `kube-flannel` namespace) selects the backend:
+WireGuard lives in the Linux kernel, so there is nothing to install, but it is worth proving on every node before touching the pod network. A throwaway DaemonSet creates and deletes a test WireGuard device inside each pod's own network namespace, which loads the kernel module if needed without touching the node's real interfaces ([`wg-precheck.yaml`](https://github.com/Pradeep39/hugo_personalsite/blob/main/private-cloud/part-6/wg-precheck.yaml)):
 
 ```
-net-conf.json: |
-  {
-    "Network": "10.244.0.0/16",
-    "Backend": { "Type": "wireguard" }
-  }
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: wg-precheck, namespace: kube-flannel}
+spec:
+  selector: {matchLabels: {app: wg-precheck}}
+  template:
+    metadata: {labels: {app: wg-precheck}}
+    spec:
+      tolerations: [{operator: Exists}]     # every node, including the control plane and the GPU node
+      containers:
+      - name: wgmod
+        image: ghcr.io/flannel-io/flannel:v0.28.1
+        securityContext: {capabilities: {add: [NET_ADMIN]}}
+        command: ["sh", "-c", "ip link add wgtest type wireguard && echo wg-module=ok && ip link del wgtest || echo wg-module=FAIL; sleep 3600"]
 ```
 
-After a rolling restart of the Flannel DaemonSet, every node has a `flannel-wg` device with a WireGuard peer for each of the other seven nodes. A rolling restart would normally cut traffic between nodes that are still on different backends, but Flannel leaves the old VXLAN device `flannel.1` and its routes behind, and those per-node routes are more specific than WireGuard's single route for the whole pod network, so traffic kept flowing over VXLAN while the nodes switched. With every node on WireGuard, I deleted `flannel.1` on all eight nodes at once (`ip link del flannel.1`, run inside each node's Flannel pod), and pod traffic moved to WireGuard in about a second. Longhorn, which replicates volumes between nodes over the pod network, stayed healthy throughout.
+```
+$ kubectl apply -f wg-precheck.yaml
+$ kubectl -n kube-flannel logs -l app=wg-precheck
+wg-module=ok
+wg-module=ok
+...
+$ kubectl delete -f wg-precheck.yaml
+```
 
-#### Rosenpass on every node
+All eight nodes answered `wg-module=ok`. A second throwaway DaemonSet on the host network sent UDP packets between every pair of nodes, to make sure no firewall would block WireGuard's port.
 
-Rosenpass is not a Kubernetes add-on, so it runs as a DaemonSet on the host network, with three small containers built from stock images:
+#### Step 2b: Switch Flannel's backend to WireGuard
+
+Back up Flannel's configuration first, then change one line, the backend type, and restart Flannel:
+
+```
+$ kubectl -n kube-flannel get cm kube-flannel-cfg -o yaml > kube-flannel-cfg-vxlan.yaml
+$ kubectl -n kube-flannel patch cm kube-flannel-cfg --type merge -p '{"data":{"net-conf.json":
+    "{\"Network\": \"10.244.0.0/16\", \"EnableNFTables\": false, \"Backend\": {\"Type\": \"wireguard\"}}"}}'
+$ kubectl -n kube-flannel rollout restart ds/kube-flannel-ds
+$ kubectl -n kube-flannel rollout status ds/kube-flannel-ds
+```
+
+After the restart, every node has a `flannel-wg` device with a WireGuard peer for each of the other seven nodes. A rolling restart would normally cut traffic between nodes that are still on different backends, but Flannel leaves the old VXLAN device `flannel.1` and its routes behind, and those per-node routes are more specific than WireGuard's single route for the whole pod network. So traffic kept flowing over VXLAN while the nodes switched.
+
+#### Step 2c: Cut over by removing the VXLAN device
+
+With every node on WireGuard, delete `flannel.1` on all eight nodes at once. Each node's Flannel pod already runs on the host network with the right permissions, so no extra privileged pod is needed:
+
+```
+$ for p in $(kubectl -n kube-flannel get pod -l app=flannel -o name); do
+    kubectl -n kube-flannel exec $p -c kube-flannel -- ip link del flannel.1 &
+  done; wait
+```
+
+Pod traffic moved to WireGuard in about a second. Longhorn, which replicates volumes between nodes over the pod network, stayed healthy throughout.
+
+#### Step 2d: Run Rosenpass on every node
+
+Rosenpass is not a Kubernetes add-on, so it runs as a DaemonSet on the host network, with three small containers built from stock images and short scripts kept in a ConfigMap:
 
 * **rosenpass**: the project's own multi-arch image, pinned by digest (the latest release ships no ARM Linux build). It generates the node's keypair once, keeps it on the node, and writes every exchanged key to a file.
 * **controller**: a short Python script. It publishes the node's Rosenpass public key as a ConfigMap (Classic McEliece public keys are about half a megabyte each), and builds the Rosenpass configuration for the other nodes from those ConfigMaps and from the IP address and WireGuard key that Flannel already records on each node.
 * **psk**: the Flannel image, for its `wg` tool. Whenever Rosenpass writes a new key, it sets that key as the pre-shared key for the matching peer on `flannel-wg`. It never creates peers, which stay Flannel's job, and it puts the keys back if Flannel recreates the device on a restart.
 
-One lesson from the rollout: at first, both nodes of every pair started exchanges. Two nodes that happened to start in the same second then kept colliding at every two-minute rekey and ended up with different keys, so WireGuard rejected that one link, and DNS lookups from the GPU node failed whenever they went to the CoreDNS replica on the control plane. Making exactly one node of each pair the initiator, the one whose name sorts first, removed the collision.
+The heart of the DaemonSet is below. The full manifest, with the namespace, permissions and all three scripts (`run-rosenpass.sh`, `controller.py` and `apply-psk.sh`), is [`rosenpass.yaml`](https://github.com/Pradeep39/hugo_personalsite/blob/main/private-cloud/part-6/rosenpass.yaml) on GitHub:
+
+```
+    spec:
+      hostNetwork: true                     # Rosenpass and wg work on the node's own network
+      priorityClassName: system-node-critical
+      tolerations: [{operator: Exists}]
+      containers:
+      - name: rosenpass                     # the post-quantum key exchange, UDP 51822
+        image: ghcr.io/rosenpass/rosenpass@sha256:d1cce59415d4...
+        command: ["sh", "/scripts/run-rosenpass.sh"]
+      - name: controller                    # publishes this node's key, writes the Rosenpass config
+        image: python:3.14-slim-trixie
+        command: ["python3", "-u", "/scripts/controller.py"]
+      - name: psk                           # copies each new key into flannel-wg
+        image: ghcr.io/flannel-io/flannel:v0.28.1
+        command: ["sh", "/scripts/apply-psk.sh"]
+        securityContext: {capabilities: {drop: [ALL], add: [NET_ADMIN]}}
+```
+
+On first start, the rosenpass container creates the node's keypair:
+
+```
+rosenpass gen-keys --secret-key /var/lib/rosenpass/sk --public-key /var/lib/rosenpass/pk
+```
+
+The controller then writes a Rosenpass configuration with one entry per peer. On the control plane, the entry for worker01 looks like this:
+
+```
+public_key = "/var/lib/rosenpass/pk"
+secret_key = "/var/lib/rosenpass/sk"
+listen = ["0.0.0.0:51822"]
+
+[[peers]]
+public_key = "/run/rosenpass/peers/worker01.pk"
+endpoint = "192.168.86.101:51822"       # only the node whose name sorts first starts the exchange
+key_out = "/run/rosenpass/keys/worker01"
+```
+
+And every time a new key lands in a `key_out` file, the psk container hands it to WireGuard for that peer:
+
+```
+wg set flannel-wg peer "$wgpk" preshared-key /run/rosenpass/keys/worker01
+```
+
+Deploying it is a single apply:
+
+```
+$ kubectl apply -f rosenpass.yaml
+$ kubectl -n rosenpass rollout status ds/rosenpass
+$ kubectl -n rosenpass logs ds/rosenpass -c psk
+05:36:05 worker03: new post-quantum PSK applied
+```
+
+Two lessons from the rollout are already folded into the configuration above:
+
+* **One initiator per pair.** At first, both nodes of every pair started exchanges. Two nodes that happened to start in the same second then kept colliding at every two-minute rekey and ended up with different keys, so WireGuard rejected that one link, and DNS lookups from the GPU node failed whenever they went to the CoreDNS replica on the control plane. Giving only the node whose name sorts first the other's `endpoint` removed the collision.
+* **Poll lightly.** The first controller listed every node's public key ConfigMap in full every 15 seconds. At half a megabyte per key, that came to 5.6 MB per list and about 27 Mb/s of constant traffic out of the control plane, enough to slow down my home network, especially for the GPU node on Wi-Fi. The controller now asks the Kubernetes API for metadata only, a few kilobytes, and downloads a key only when it changes.
 
 #### The result
 
@@ -140,7 +241,7 @@ peer: dj7RajzJ1d8500SgHPaRsjgsvb6Iz6SGAHQ1d0dLGCU=
 | Plain-HTTP Services, between nodes | readable on the LAN | encrypted by the overlay |
 | Plain-HTTP Services, within one node | plaintext | still plaintext, but it never leaves the machine |
 
-The applications did not change at all: Dex, JupyterHub and MinIO still speak plain HTTP, but between nodes their traffic now crosses the network inside a post-quantum hybrid tunnel. That protects the path, not the applications: traffic between two pods on the same node never leaves the machine but is still readable there, and the tunnel proves which node a packet came from, not which service sent it. Moving the services themselves to TLS, or to a service mesh with mutual TLS, would close both gaps, and that is a step for a later part.
+The applications did not change at all: Dex, JupyterHub and MinIO still speak plain HTTP, but between nodes their traffic now crosses the network inside a post-quantum hybrid tunnel. That protects the path, not the applications: traffic between two pods on the same node never leaves the machine but is still readable there, and the tunnel proves which node a packet came from, not which service sent it. Moving the services themselves to TLS, or to a service mesh with mutual TLS, would close both gaps, and the [addendum](#addendum-mutual-tls-between-services-with-an-istio-ambient-mesh) at the end of this post does exactly that with a service mesh.
 
 ### Step 3: Be ready to swap the certificates
 
@@ -158,3 +259,83 @@ spec:
 A Cloudflare Tunnel is often suggested as a shortcut to post-quantum security, and it does help: Cloudflare offers post-quantum key exchange to browsers, `cloudflared` can use it to reach Cloudflare, and the router no longer needs any open ports. But for this private cloud, the public path is already post-quantum at Envoy, so a tunnel would not add post-quantum protection there. It would move where TLS ends, to Cloudflare's edge, which decrypts the traffic before passing it on. And it does nothing for the traffic inside the cluster. It is a good way to close the ports, which is the subject of a later part, not a way to become post-quantum ready.
 
 Congratulations! If you have followed along, you know how post-quantum ready your own private cloud is, and in my case the answer is: more than I expected, and the one gap the inventory found is now closed. Keep watching this space!
+
+### Addendum: mutual TLS between services with an Istio ambient mesh
+
+Step 2 left one caveat: the services themselves still speak plain HTTP. The tunnel protects the path between nodes, but traffic between two pods on the same node is readable there, and nothing proves to oauth2-proxy that it is really talking to Dex. A service mesh closes both gaps without changing a single application.
+
+#### TLS and mutual TLS
+
+In the handshake animation above, only the server proves who it is: it presents its certificate and signs the handshake, while the browser stays anonymous. **Mutual TLS (mTLS)** is the same handshake, with the same key exchange and session keys, except that the client presents a certificate and signs too. Both ends of every connection are authenticated.
+
+In a mesh, those certificates name services rather than hostnames. Each one carries a [SPIFFE](https://spiffe.io/) identity built from the pod's Kubernetes service account, such as `spiffe://cluster.local/ns/auth/sa/dex`. The mesh's own certificate authority issues them, keeps them for 24 hours, and rotates them automatically, so there is no certificate to manage per application.
+
+#### How the mesh does it
+
+[Istio](https://istio.io/) in *ambient* mode runs one small proxy per node, called **ztunnel**, instead of a proxy in every pod, which suits the Pis. When a namespace joins the mesh, the `istio-cni` node agent reaches into each pod's network namespace and redirects its traffic to the node's ztunnel. The application keeps sending plain HTTP and never notices:
+
+```
+ oauth2-proxy pod                                            Dex pod
+   GET dex.auth.svc:5556                                       :5556
+        |  redirected inside the pod                             ^  plain HTTP, inside the pod
+        v                                                        |
+   ztunnel (node A)  ======= mutual TLS, port 15008 =======>  ztunnel (node B)
+   identity: auth/default (oauth2-proxy)                      identity: auth/dex
+```
+
+Between the two ztunnels runs **HBONE**, an mTLS tunnel on port 15008. Both sides check each other's identity before any data flows. When both pods sit on the same node, ztunnel still checks both identities, and the traffic never leaves the machine. The two layers stack: between nodes, the mTLS connection still travels inside the WireGuard and Rosenpass tunnel from Step 2.
+
+#### Installing Istio
+
+Istio's Helm charts ship inside its release tarball (`istio-1.32.1/manifests/charts/`). Four charts make up ambient mode: the CRDs, the control plane, the CNI node agent and ztunnel:
+
+```
+$ helm install istio-base base -n istio-system --create-namespace --wait
+$ helm install istiod istio-control/istio-discovery -n istio-system --set profile=ambient --wait
+$ helm install istio-cni istio-cni -n istio-system --set profile=ambient --wait
+$ helm install ztunnel ztunnel -n istio-system --set env.COMPLIANCE_POLICY=pqc --wait
+```
+
+The last setting matters for this post. ztunnel's TLS library supports X25519MLKEM768, but in Istio 1.32.1 it still picks classic X25519 between ztunnels unless `COMPLIANCE_POLICY=pqc` is set. A [change](https://github.com/istio/ztunnel/pull/2310) merged in December 2026 makes the hybrid the default in later releases.
+
+#### Enrolling a namespace
+
+A namespace joins the mesh with a label:
+
+```
+$ kubectl label namespace auth istio.io/dataplane-mode=ambient
+```
+
+The first attempt taught a lesson. Enrolling a namespace resets connections that were opened before it, so clients that keep connections open, such as the Envoy gateway's connection pools and Dex's connection to the Kubernetes API, failed once per stale connection: sign-in returned errors until I rolled the label back. Restarting the namespace's Deployments and the gateway's Envoy pods right after the label gives everyone fresh connections through the mesh:
+
+```
+$ kubectl -n auth rollout restart deployment
+$ kubectl -n envoy-gateway-system rollout restart deployment -l gateway.envoyproxy.io/owning-gateway-name=public
+```
+
+With that, I enrolled one namespace at a time and checked sign-in, notebooks, KueueViz, MinIO and the public sites after each: `nbviewer`, `auth` (Dex and oauth2-proxy), `jupyterhub`, `kueue-system`, `myminio` and `envoy-gateway-system`. Enrolling the gateway's own namespace means its requests to every backend now travel over mTLS too. The cluster plumbing stays out of the mesh on purpose: Flannel, Rosenpass, MetalLB, cert-manager, and Longhorn, whose storage traffic I would rather not route through a new component.
+
+#### The result
+
+ztunnel's mesh port negotiates the post-quantum hybrid, and with the `pqc` policy it refuses a classic-only offer outright:
+
+```
+$ openssl s_client -connect 10.244.1.52:15008 -tls1_3 -groups X25519MLKEM768:X25519:P-256
+Negotiated TLS1.3 group: X25519MLKEM768
+
+$ openssl s_client -connect 10.244.1.52:15008 -tls1_3 -groups X25519
+... SSL alert number 40 (handshake failure)
+```
+
+And every connection between enrolled services now names both ends. A few minutes of ztunnel's logs, counted by caller and callee:
+
+```
+  590  myminio/myminio-sa                    -> myminio/myminio-sa      (MinIO's servers, to each other)
+   29  envoy-gateway-system/envoy-gateway-…  -> myminio/myminio-sa      (the gateway, serving the website)
+   23  envoy-gateway-system/envoy-gateway-…  -> jupyterhub/default      (the gateway, to JupyterHub's proxy)
+   20  jupyterhub/hub                        -> jupyterhub/hub
+    9  envoy-gateway-system/envoy-gateway-…  -> auth/default            (the gateway, asking oauth2-proxy)
+    2  envoy-gateway-system/envoy-gateway-…  -> auth/dex
+```
+
+The mesh runs in its default *permissive* mode, which still accepts plain connections from clients outside the mesh, such as the Kubernetes API server calling Kueue's webhooks. Switching to *strict* mode, and adding policies such as "only oauth2-proxy may call Dex", is the natural next step. The files are on [GitHub](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-6/istio).
