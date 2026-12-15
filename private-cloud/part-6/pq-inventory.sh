@@ -224,6 +224,10 @@ set -- -connect "$addr"; [ "$sni" != "-" ] && set -- "$@" -servername "$sni"
 out=$(timeout 8 openssl s_client "$@" -tls1_3 -groups X25519MLKEM768:X25519:P-256 </dev/null 2>&1)
 grp=$(printf '%s\n' "$out" | sed -n 's/^Negotiated TLS1.3 group: *//p' | head -1)
 [ "$grp" = "<NULL>" ] && grp=""
+# OpenSSL reports a hybrid as "Negotiated TLS1.3 group" but a classic curve only as "Peer/Server Temp Key"
+if [ -z "$grp" ] && printf '%s\n' "$out" | grep -q -E "^(New|Reused), TLSv1\.3"; then
+  grp=$(printf '%s\n' "$out" | sed -n -E 's/^(Peer|Server) Temp Key: *//p' | head -1 | sed -E 's/, [0-9]+ bits$//; s/, / /')
+fi
 extra=""; printf '%s\n' "$out" | grep -q -i "certificate required" && extra=", client certificate required"
 if [ -n "$grp" ]; then
   case "$grp" in *MLKEM*|*mlkem*) r=PQ-HYBRID ;; *) r=classic ;; esac
@@ -231,8 +235,10 @@ if [ -n "$grp" ]; then
 fi
 out2=$(timeout 8 openssl s_client "$@" -tls1_2 </dev/null 2>&1)
 if printf '%s\n' "$out2" | grep -q -E "Cipher is [A-Z0-9]"; then
-  k=$(printf '%s\n' "$out2" | sed -n 's/^Server Temp Key: *\([^,]*\).*/\1/p' | head -1)
-  echo "$kind|$name|$addr|classic|TLS 1.2 only, ${k:-RSA key transport}"; exit 0
+  cs=$(printf '%s\n' "$out2" | sed -n -E 's/.*Cipher is ([A-Z0-9_-]+).*/\1/p' | head -1)
+  k=$(printf '%s\n' "$out2" | sed -n -E 's/^(Peer|Server) Temp Key: *//p' | head -1 | sed -E 's/, [0-9]+ bits$//; s/, / /')
+  case "$cs" in ECDHE*) kx="ECDHE${k:+ $k}" ;; DHE*) kx="DHE" ;; *) kx="RSA key transport, no forward secrecy" ;; esac
+  echo "$kind|$name|$addr|classic|TLS 1.2 only, $kx ($cs)"; exit 0
 fi
 if printf '%s\n' "$out" | grep -q -i -E "connect:errno|Connection refused|timed out|connect error|No route"; then
   echo "$kind|$name|$addr|unreachable|no TCP connection"
