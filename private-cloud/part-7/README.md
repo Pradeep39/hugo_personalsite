@@ -4,6 +4,7 @@ Files from [Part 7 - Mounting a Lakehouse and an AI Store on a new Object store]
 
 | Folder | What it covers |
 |---|---|
+| [`gateway/`](gateway/README.md) | publishing RustFS through Envoy Gateway: certificates, listeners, routes |
 | [`console-sso/`](console-sso/README.md) | single sign-on for the RustFS console through Dex and GitHub |
 | [`website-migration/`](website-migration/README.md) | moving the static website from MinIO to RustFS, with verification |
 

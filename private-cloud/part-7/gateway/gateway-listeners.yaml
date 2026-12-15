@@ -1,0 +1,28 @@
+# Step 4: two HTTPS listeners to add to the Gateway's spec.listeners (gateway/public). publish-rustfs.sh adds them
+# with a JSON patch if they are missing.
+- name: https-rustfs
+  port: 443
+  protocol: HTTPS
+  hostname: rustfs.pradeepr.cloud
+  tls:
+    mode: Terminate
+    certificateRefs:
+    - kind: Secret
+      name: rustfs-endpoint-tls
+      namespace: rustfs
+  allowedRoutes:
+    namespaces:
+      from: All
+- name: https-rustfs-console
+  port: 443
+  protocol: HTTPS
+  hostname: rustfs.console.pradeepr.cloud
+  tls:
+    mode: Terminate
+    certificateRefs:
+    - kind: Secret
+      name: rustfs-console-tls
+      namespace: rustfs
+  allowedRoutes:
+    namespaces:
+      from: All

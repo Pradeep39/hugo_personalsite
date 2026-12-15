@@ -1,0 +1,69 @@
+# Step 4: Let's Encrypt certificates for rustfs.pradeepr.cloud and rustfs.console.pradeepr.cloud, through a namespaced
+# Issuer that answers the HTTP-01 challenge on the Gateway's plain HTTP listener, plus the grant that lets the Gateway
+# read the two TLS Secrets in the rustfs namespace.
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: letsencrypt-prod
+  namespace: rustfs
+spec:
+  acme:
+    email: you@example.com   # your email for Let's Encrypt
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef:
+      name: letsencrypt-prod-account
+    solvers:
+    - http01:
+        gatewayHTTPRoute:
+          parentRefs:
+          - group: gateway.networking.k8s.io
+            kind: Gateway
+            name: public
+            namespace: gateway
+            sectionName: http
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: rustfs-endpoint
+  namespace: rustfs
+spec:
+  secretName: rustfs-endpoint-tls
+  dnsNames:
+  - rustfs.pradeepr.cloud
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: letsencrypt-prod
+    kind: Issuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: rustfs-console
+  namespace: rustfs
+spec:
+  secretName: rustfs-console-tls
+  dnsNames:
+  - rustfs.console.pradeepr.cloud
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: letsencrypt-prod
+    kind: Issuer
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-gateway-public-certificates
+  namespace: rustfs
+spec:
+  from:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    namespace: gateway
+  to:
+  - group: ''
+    kind: Secret
