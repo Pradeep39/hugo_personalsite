@@ -106,7 +106,11 @@ preflight() {
     echo "           try: kubectl ${CTX:+--context $CTX }cluster-info" >&2
     exit 1
   fi
-  echo "  ok       cluster reachable: $(k config current-context 2>/dev/null || echo "?")${CTX:+ (using --context $CTX)}" >&2
+  ctx=${CTX:-$(k config current-context 2>/dev/null || echo "?")}
+  server=$(k config view --minify ${CTX:+--context "$CTX"} -o jsonpath='{.clusters[0].cluster.server}' 2>/dev/null || echo "?")
+  echo "  ok       cluster reachable: context $ctx, API server $server" >&2
+  [ "$ctx" = kubernetes-admin@kubernetes ] && \
+    echo "           (every kubeadm cluster uses this context name: check the API server to be sure which cluster this is)" >&2
 
   # required permissions (the probe needs a namespace, a ConfigMap and a pod, and reads its log)
   for perm in "get nodes" "list services --all-namespaces" "list endpointslices.discovery.k8s.io --all-namespaces" \
