@@ -60,7 +60,7 @@ For key exchange, the internet has settled on a *hybrid*: **X25519MLKEM768** run
 
 ### Step 1: Inventory every encrypted path
 
-The probe is a short script that runs from a pod on one of the Pis. For every endpoint, OpenSSL 3.5 offers the hybrid alongside the classic groups, and the script records which one the server picks:
+The probe is a short shell script, [`pq-inventory.sh`](https://github.com/Pradeep39/hugo_personalsite/blob/main/private-cloud/part-6/pq-inventory.sh), that finds every endpoint with `kubectl` and `jq` and probes them all from a throwaway pod on one of the Pis. Run `./pq-inventory.sh --check` first: it checks the tools, the cluster connection and the permissions it needs, and tells you how to install anything missing. For every endpoint, OpenSSL 3.5 offers the hybrid alongside the classic groups, and the script records which one the server picks. At its core is one command:
 
 ```
 $ openssl s_client -connect 192.168.86.8:443 -servername notebooks.pradeepr.cloud \
@@ -78,9 +78,10 @@ I ran it against every public hostname, the Kubernetes control plane, every Serv
 | Kubernetes control plane: API server, etcd and the kubelets | X25519MLKEM768 |
 | Cluster webhooks and controllers: cert-manager, Kueue, Longhorn, MetalLB, Envoy Gateway | X25519MLKEM768 |
 | SSH to every node | sntrup761x25519, OpenSSH's post-quantum hybrid |
+| The MinIO operator's Security Token Service, one internal port | TLS 1.2 with RSA key transport: classic only |
 | 25 Service ports inside the cluster | plain HTTP, no encryption at all |
 
-The good news is that none of this took any configuration. The software behind these endpoints already defaults to post-quantum hybrids: Envoy's TLS library at the gateway, Go's standard library throughout Kubernetes, and OpenSSH on the nodes, just as today's browsers do. Every encrypted connection in the private cloud is already post-quantum; not one endpoint fell back to a classic-only key exchange.
+The good news is that none of this took any configuration. The software behind these endpoints already defaults to post-quantum hybrids: Envoy's TLS library at the gateway, Go's standard library throughout Kubernetes, and OpenSSH on the nodes, just as today's browsers do. All but one of the encrypted endpoints are already post-quantum. The exception is internal: the MinIO operator's Security Token Service on port 4223 still speaks TLS 1.2 with RSA key transport, which is not post-quantum and has no forward secrecy either, so it is the one encrypted endpoint left to fix.
 
 ### Step 2: Close the plaintext gap inside the cluster
 
@@ -258,7 +259,7 @@ spec:
 
 A Cloudflare Tunnel is often suggested as a shortcut to post-quantum security, and it does help: Cloudflare offers post-quantum key exchange to browsers, `cloudflared` can use it to reach Cloudflare, and the router no longer needs any open ports. But for this private cloud, the public path is already post-quantum at Envoy, so a tunnel would not add post-quantum protection there. It would move where TLS ends, to Cloudflare's edge, which decrypts the traffic before passing it on. And it does nothing for the traffic inside the cluster. It is a good way to close the ports, which is the subject of a later part, not a way to become post-quantum ready.
 
-Congratulations! If you have followed along, you know how post-quantum ready your own private cloud is, and in my case the answer is: more than I expected, and the one gap the inventory found is now closed. Keep watching this space!
+Congratulations! If you have followed along, you know how post-quantum ready your own private cloud is, and in my case the answer is more than I expected. The big gap the inventory found, plaintext traffic between the nodes, is now closed, and one internal port is left on the list. Keep watching this space!
 
 
 ---
