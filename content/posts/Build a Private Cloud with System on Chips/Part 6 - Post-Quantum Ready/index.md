@@ -78,10 +78,14 @@ I ran it against every public hostname, the Kubernetes control plane, every Serv
 | Kubernetes control plane: API server, etcd and the kubelets | X25519MLKEM768 |
 | Cluster webhooks and controllers: cert-manager, Kueue, Longhorn, MetalLB, Envoy Gateway | X25519MLKEM768 |
 | SSH to every node | sntrup761x25519, OpenSSH's post-quantum hybrid |
-| The MinIO operator's Security Token Service, one internal port | TLS 1.2 with RSA key transport: classic only |
+| The MinIO operator's Security Token Service, one internal port | TLS 1.3 with P-256: classic only (now switched off) |
 | 25 Service ports inside the cluster | plain HTTP, no encryption at all |
 
-The good news is that none of this took any configuration. The software behind these endpoints already defaults to post-quantum hybrids: Envoy's TLS library at the gateway, Go's standard library throughout Kubernetes, and OpenSSH on the nodes, just as today's browsers do. All but one of the encrypted endpoints are already post-quantum. The exception is internal: the MinIO operator's Security Token Service on port 4223 still speaks TLS 1.2 with RSA key transport, which is not post-quantum and has no forward secrecy either, so it is the one encrypted endpoint left to fix.
+The good news is that none of this took any configuration. The software behind these endpoints already defaults to post-quantum hybrids: Envoy's TLS library at the gateway, Go's standard library throughout Kubernetes, and OpenSSH on the nodes, just as today's browsers do. All but one of the encrypted endpoints are already post-quantum. The exception is internal: the MinIO operator's Security Token Service on port 4223 speaks TLS 1.3, but the operator pins its key exchange to the classic P-256 curve, so it never negotiates the hybrid. Nothing in the cluster used it, so I switched it off:
+
+```
+$ helm upgrade operator operator-7.1.1.tgz -n minio-operator --reuse-values --set 'operator.env[0].name=OPERATOR_STS_ENABLED' --set-string 'operator.env[0].value=off'
+```
 
 ### Step 2: Close the plaintext gap inside the cluster
 
@@ -259,7 +263,7 @@ spec:
 
 A Cloudflare Tunnel is often suggested as a shortcut to post-quantum security, and it does help: Cloudflare offers post-quantum key exchange to browsers, `cloudflared` can use it to reach Cloudflare, and the router no longer needs any open ports. But for this private cloud, the public path is already post-quantum at Envoy, so a tunnel would not add post-quantum protection there. It would move where TLS ends, to Cloudflare's edge, which decrypts the traffic before passing it on. And it does nothing for the traffic inside the cluster. It is a good way to close the ports, which is the subject of a later part, not a way to become post-quantum ready.
 
-Congratulations! If you have followed along, you know how post-quantum ready your own private cloud is, and in my case the answer is more than I expected. The big gap the inventory found, plaintext traffic between the nodes, is now closed, and one internal port is left on the list. Keep watching this space!
+Congratulations! If you have followed along, you know how post-quantum ready your own private cloud is, and in my case the answer is more than I expected. The big gap the inventory found, plaintext traffic between the nodes, is now closed, and the one classic-only port is switched off. Keep watching this space!
 
 
 ---
@@ -276,18 +280,7 @@ In a mesh, those certificates name services rather than hostnames. Each one carr
 
 #### How the mesh does it
 
-[Istio](https://istio.io/) in *ambient* mode runs one small proxy per node, called **ztunnel**, instead of a proxy in every pod, which suits the Pis. When a namespace joins the mesh, the `istio-cni` node agent reaches into each pod's network namespace and redirects its traffic to the node's ztunnel. The application keeps sending plain HTTP and never notices:
-
-```
- oauth2-proxy pod                                            Dex pod
-   GET dex.auth.svc:5556                                       :5556
-        |  redirected inside the pod                             ^  plain HTTP, inside the pod
-        v                                                        |
-   ztunnel (node A)  ======= mutual TLS, port 15008 =======>  ztunnel (node B)
-   identity: auth/default (oauth2-proxy)                      identity: auth/dex
-```
-
-Between the two ztunnels runs **HBONE**, an mTLS tunnel on port 15008. Both sides check each other's identity before any data flows. When both pods sit on the same node, ztunnel still checks both identities, and the traffic never leaves the machine. The two layers stack: between nodes, the mTLS connection still travels inside the WireGuard and Rosenpass tunnel from Step 2.
+[Istio](https://istio.io/) in *ambient* mode runs one small proxy per node, called **ztunnel**, instead of a proxy in every pod, which suits the Pis. When a namespace joins the mesh, the `istio-cni` node agent reaches into each pod's network namespace and redirects its traffic to the node's ztunnel. The application keeps sending plain HTTP and never notices. Between the two ztunnels runs **HBONE**, an mTLS tunnel on port 15008. Both sides check each other's identity before any data flows. When both pods sit on the same node, ztunnel still checks both identities, and the traffic never leaves the machine. The two layers stack: between nodes, the mTLS connection still travels inside the WireGuard and Rosenpass tunnel from Step 2.
 
 #### Installing Istio
 
@@ -308,11 +301,6 @@ A namespace joins the mesh with a label:
 
 ```
 $ kubectl label namespace auth istio.io/dataplane-mode=ambient
-```
-
-The first attempt taught a lesson. Enrolling a namespace resets connections that were opened before it, so clients that keep connections open, such as the Envoy gateway's connection pools and Dex's connection to the Kubernetes API, failed once per stale connection: sign-in returned errors until I rolled the label back. Restarting the namespace's Deployments and the gateway's Envoy pods right after the label gives everyone fresh connections through the mesh:
-
-```
 $ kubectl -n auth rollout restart deployment
 $ kubectl -n envoy-gateway-system rollout restart deployment -l gateway.envoyproxy.io/owning-gateway-name=public
 ```
