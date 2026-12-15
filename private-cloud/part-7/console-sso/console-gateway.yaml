@@ -1,0 +1,73 @@
+# The RustFS console behind Envoy Gateway: the GitHub sign-in at the gateway (oauth2-proxy + Dex), the bare hostname
+# starting RustFS's own OIDC sign-in, and a cookie that keeps each browser on one RustFS server (the sign-in state
+# lives on the server that started it).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: rustfs-console
+  namespace: rustfs
+spec:
+  parentRefs:
+  - name: public
+    namespace: gateway
+    sectionName: https-rustfs-console
+  hostnames:
+  - rustfs.console.pradeepr.cloud
+  rules:
+  - matches:
+    - path:
+        type: Exact
+        value: /
+    filters:
+    - type: RequestRedirect
+      requestRedirect:
+        path:
+          type: ReplaceFullPath
+          replaceFullPath: /rustfs/admin/v3/oidc/authorize/default
+        statusCode: 302
+  - backendRefs:
+    - name: rustfs-svc
+      port: 9001
+    timeouts:
+      request: 0s
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: github-sign-in
+  namespace: rustfs
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: rustfs-console
+  extAuth:
+    headersToExtAuth:
+    - cookie
+    - x-forwarded-proto
+    - x-forwarded-for
+    - x-auth-request-redirect
+    http:
+      backendRefs:
+      - name: oauth2-proxy
+        namespace: auth
+        port: 4180
+      pathOverride: /
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: rustfs-console-sticky
+  namespace: rustfs
+spec:
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: rustfs-console
+  loadBalancer:
+    type: ConsistentHash
+    consistentHash:
+      type: Cookie
+      cookie:
+        name: rustfs-affinity
+        ttl: 12h

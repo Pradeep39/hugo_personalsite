@@ -1,0 +1,12 @@
+# Two additions to an existing Dex installation (not a standalone manifest).
+#
+# 1) In Dex's config (staticClients): the RustFS console may only send people back to its own callback.
+staticClients:
+  - id: rustfs-console
+    name: RustFS Console
+    secretEnv: DEX_CLIENT_RUSTFS_CONSOLE
+    redirectURIs: [https://rustfs.console.pradeepr.cloud/rustfs/admin/v3/oidc/callback/default]
+#
+# 2) In the Dex Deployment's container env: read that secret from the key created by create-oidc-client-secret.sh.
+#            - name: DEX_CLIENT_RUSTFS_CONSOLE
+#              valueFrom: {secretKeyRef: {name: dex-clients, key: rustfs-console}}

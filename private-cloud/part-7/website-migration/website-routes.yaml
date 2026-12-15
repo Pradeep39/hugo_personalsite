@@ -1,0 +1,120 @@
+# The website on RustFS through Envoy Gateway: the route keeps its hostname and moves its backend to RustFS (another
+# namespace, hence the ReferenceGrant), pradeepr.cloud redirects to rustfs.pradeepr.cloud, and a browser opening
+# rustfs.pradeepr.cloud gets the home page while S3 clients reach RustFS untouched.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: minio-site
+  namespace: myminio
+spec:
+  parentRefs:
+  - name: public
+    namespace: gateway
+    sectionName: https-minio
+  hostnames:
+  - minio.pradeepr.cloud
+  rules:
+  - matches:
+    - path:
+        type: Exact
+        value: /
+      headers:
+      - name: Accept
+        type: RegularExpression
+        value: (?i).*text/html.*
+    filters:
+    - type: RequestRedirect
+      requestRedirect:
+        path:
+          type: ReplaceFullPath
+          replaceFullPath: /mysite/public/index.html
+        statusCode: 302
+  - matches:
+    - path:
+        type: PathPrefix
+        value: /
+    backendRefs:
+    - name: rustfs-svc
+      namespace: rustfs
+      port: 9000
+    timeouts:
+      request: 0s
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: pradeepr-cloud-redirect
+  namespace: myminio
+spec:
+  parentRefs:
+  - name: public
+    namespace: gateway
+    sectionName: https-root
+  - name: public
+    namespace: gateway
+    sectionName: https-www-root
+  - name: public
+    namespace: gateway
+    sectionName: http
+  hostnames:
+  - pradeepr.cloud
+  - www.pradeepr.cloud
+  rules:
+  - filters:
+    - type: RequestRedirect
+      requestRedirect:
+        scheme: https
+        hostname: rustfs.pradeepr.cloud
+        path:
+          type: ReplaceFullPath
+          replaceFullPath: /mysite/public/index.html
+        statusCode: 301
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: rustfs-endpoint
+  namespace: rustfs
+spec:
+  parentRefs:
+  - name: public
+    namespace: gateway
+    sectionName: https-rustfs
+  hostnames:
+  - rustfs.pradeepr.cloud
+  rules:
+  - matches:
+    - path:
+        type: Exact
+        value: /
+      headers:
+      - name: Accept
+        type: RegularExpression
+        value: (?i).*text/html.*
+    filters:
+    - type: RequestRedirect
+      requestRedirect:
+        path:
+          type: ReplaceFullPath
+          replaceFullPath: /mysite/public/index.html
+        statusCode: 302
+  - backendRefs:
+    - name: rustfs-svc
+      port: 9000
+    timeouts:
+      request: 0s
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: allow-myminio-routes-rustfs
+  namespace: rustfs
+spec:
+  from:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    namespace: myminio
+  to:
+  - group: ''
+    kind: Service
+    name: rustfs-svc

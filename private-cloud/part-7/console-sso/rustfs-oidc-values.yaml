@@ -1,0 +1,17 @@
+# Helm values for the RustFS chart: console sign-in through Dex (merge into your values file).
+# claim_name=preferred_username: Dex fills it with the GitHub login, and RustFS grants the policy of the same name.
+extraEnv:
+  - {name: RUSTFS_BROWSER_REDIRECT_URL, value: "https://rustfs.console.pradeepr.cloud"}
+  - {name: RUSTFS_IDENTITY_OPENID_ENABLE, value: "on"}
+  - {name: RUSTFS_IDENTITY_OPENID_CONFIG_URL, value: "https://auth.pradeepr.cloud/dex"}
+  - {name: RUSTFS_IDENTITY_OPENID_CLIENT_ID, value: "rustfs-console"}
+  - name: RUSTFS_IDENTITY_OPENID_CLIENT_SECRET
+    valueFrom: {secretKeyRef: {name: rustfs-oidc, key: client-secret}}
+  - {name: RUSTFS_IDENTITY_OPENID_SCOPES, value: "openid,profile,email"}
+  - {name: RUSTFS_IDENTITY_OPENID_REDIRECT_URI, value: "https://rustfs.console.pradeepr.cloud/rustfs/admin/v3/oidc/callback/default"}
+  - {name: RUSTFS_IDENTITY_OPENID_REDIRECT_URI_DYNAMIC, value: "off"}
+  - {name: RUSTFS_IDENTITY_OPENID_DISPLAY_NAME, value: "GitHub (via Dex)"}
+  - {name: RUSTFS_IDENTITY_OPENID_CLAIM_NAME, value: "preferred_username"}
+  - {name: RUSTFS_IDENTITY_OPENID_USERNAME_CLAIM, value: "preferred_username"}
+  - {name: RUSTFS_IDENTITY_OPENID_EMAIL_CLAIM, value: "email"}
+  - {name: RUSTFS_CONSOLE_OIDC_SESSION_DURATION, value: "43200"}   # 12 hours instead of 1
