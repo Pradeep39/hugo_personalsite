@@ -13,7 +13,16 @@ database:
 cache:
   host: valkey.lakehouse.svc
   port: 6379
-nodeSelector: {kubernetes.io/arch: arm64}
+affinity:
+  nodeAffinity:
+    # prefer the GPU node (amd64, 32 CPUs, 64 GiB) whenever it is up; the Pis are the fallback
+    preferredDuringSchedulingIgnoredDuringExecution:
+    - weight: 100
+      preference:
+        matchExpressions:
+        - {key: kubernetes.io/hostname, operator: In, values: [hpomen45l]}
+tolerations:
+- {key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}
 bootstrapScript: |
   #!/bin/bash
   uv pip install --quiet psycopg2-binary trino authlib || pip install --quiet psycopg2-binary trino authlib
@@ -61,6 +70,11 @@ supersetNode:
     requests: {cpu: 200m, memory: 768Mi}
     limits: {memory: 1536Mi}
 supersetWorker:
+  # Celery defaults to one process per CPU: 32 on the GPU node, which overruns the memory limit
+  command:
+    - "/bin/sh"
+    - "-c"
+    - ". {{ .Values.configMountPath }}/superset_bootstrap.sh; exec celery --app=superset.tasks.celery_app:app worker --concurrency=2"
   resources:
     requests: {cpu: 100m, memory: 512Mi}
     limits: {memory: 1Gi}

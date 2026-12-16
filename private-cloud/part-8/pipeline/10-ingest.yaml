@@ -1,0 +1,65 @@
+# Raw landing. One-time backfill Job (MODE=backfill), then a daily CronJob (MODE=incremental, current year only).
+# Both run pipeline/ingest.sh from ConfigMap noaa-pipeline.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: noaa-ingest-backfill, namespace: lakehouse}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector: {kubernetes.io/arch: arm64}
+      containers:
+      - name: ingest
+        image: alpine:3.22
+        envFrom: [{secretRef: {name: lakehouse-s3}}]
+        env: [{name: MODE, value: backfill}]
+        resources: {requests: {cpu: 250m, memory: 256Mi}}
+        command: ["sh", "-euc"]
+        args:
+        - |
+          apk add -q curl
+          V=v0.1.38; T=rustfs-cli-linux-arm64-$V.tar.gz; cd /work
+          curl -sSLO https://github.com/rustfs/cli/releases/download/$V/$T
+          curl -sSLO https://github.com/rustfs/cli/releases/download/$V/$T.sha256
+          sha256sum -c $T.sha256 >/dev/null && tar xzf $T && install -m 755 "$(find . -name rc -type f | head -1)" /usr/local/bin/rc
+          sh /pipeline/ingest.sh
+        volumeMounts: [{name: work, mountPath: /work}, {name: pipeline, mountPath: /pipeline}]
+      volumes:
+      - {name: work, emptyDir: {sizeLimit: 4Gi}}
+      - {name: pipeline, configMap: {name: noaa-pipeline}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: noaa-ingest-daily, namespace: lakehouse}
+spec:
+  schedule: "30 12 * * *"          # NOAA stamps the daily update around 11:00 UTC
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 86400
+      template:
+        spec:
+          restartPolicy: Never
+          nodeSelector: {kubernetes.io/arch: arm64}
+          containers:
+          - name: ingest
+            image: alpine:3.22
+            envFrom: [{secretRef: {name: lakehouse-s3}}]
+            env: [{name: MODE, value: incremental}]
+            resources: {requests: {cpu: 250m, memory: 256Mi}}
+            command: ["sh", "-euc"]
+            args:
+            - |
+              apk add -q curl
+              V=v0.1.38; T=rustfs-cli-linux-arm64-$V.tar.gz; cd /work
+              curl -sSLO https://github.com/rustfs/cli/releases/download/$V/$T
+              curl -sSLO https://github.com/rustfs/cli/releases/download/$V/$T.sha256
+              sha256sum -c $T.sha256 >/dev/null && tar xzf $T && install -m 755 "$(find . -name rc -type f | head -1)" /usr/local/bin/rc
+              sh /pipeline/ingest.sh
+            volumeMounts: [{name: work, mountPath: /work}, {name: pipeline, mountPath: /pipeline}]
+          volumes:
+          - {name: work, emptyDir: {sizeLimit: 1Gi}}
+          - {name: pipeline, configMap: {name: noaa-pipeline}}

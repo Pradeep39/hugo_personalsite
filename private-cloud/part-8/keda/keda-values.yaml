@@ -1,0 +1,5 @@
+# KEDA 2.21.2: event-driven autoscaling (here: Trino workers 0..N from Trino's own /metrics).
+resources:
+  operator: {requests: {cpu: 50m, memory: 100Mi}, limits: {memory: 500Mi}}
+  metricServer: {requests: {cpu: 50m, memory: 100Mi}, limits: {memory: 500Mi}}
+  webhooks: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 256Mi}}

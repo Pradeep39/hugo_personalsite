@@ -13,8 +13,10 @@ namespaces `lakehouse` and `datahub`.
 |---|---|
 | [`catalog/`](catalog/) | turning a RustFS bucket into an Iceberg warehouse, and a key for Spark and Trino |
 | [`spark/`](spark/) | the Kubeflow Spark Operator, and Kueue's SparkApplication integration and queue |
-| [`noaa/`](noaa/) | landing the raw NOAA files, and the PySpark job that curates them into three Iceberg tables |
-| [`trino/`](trino/) | Trino with the same catalog, the Central Park view, and the five questions from 2018 |
+| [`pipeline/`](pipeline/) | the lakehouse pipeline: version-stamped raw landing, then bronze, silver and gold Iceberg tables, backfill once and daily after |
+| [`noaa/`](noaa/) | the first, one-job version that mirrors the 2018 recipe (kept for comparison) |
+| [`trino/`](trino/) | Trino with the same catalog, workers scaled 0..4 by KEDA, the Central Park view, the five questions |
+| [`keda/`](keda/) | KEDA, which scales the Trino workers from the coordinator's own metrics |
 | [`superset/`](superset/) | PostgreSQL, Valkey and Superset (SQL Lab, the dashboard, Dex sign-in) |
 | [`datahub/`](datahub/) | DataHub with its own OpenSearch and Kafka, the ingestion recipes and Spark lineage |
 | [`gateway/`](gateway/) | certificates, routes and the GitHub sign-in for superset. and datahub.pradeepr.cloud |
@@ -47,25 +49,44 @@ helm upgrade kueue oci://registry.k8s.io/kueue/charts/kueue --version 0.21.0 -n 
 kubectl apply -f spark/kueue-queues.yaml          # ClusterQueue lakehouse (8 CPUs, 16 GiB), LocalQueue spark
 ```
 
-## 3. The NOAA job
+## 3. The pipeline: raw, bronze, silver, gold
 
 ```sh
-kubectl apply -f noaa/10-ingest-raw.yaml          # 1,218 station files, 2.6 GB, into s3://noaa-raw (about 2.5 min)
-kubectl -n lakehouse create configmap noaa-jobs --from-file=noaa/noaa_curate.py
-kubectl apply -f noaa/20-noaa-curate.yaml         # about 20 min with a driver and 3 executors of 2 cores
+kubectl -n lakehouse create configmap noaa-pipeline --from-file=pipeline/ingest.sh --from-file=pipeline/noaa_pipeline.py
+kubectl apply -f pipeline/10-ingest.yaml           # backfill Job + daily CronJob (12:30 UTC)
+kubectl apply -f pipeline/20-pipeline.yaml         # backfill SparkApplication + daily ScheduledSparkApplication (13:30 UTC)
 ```
 
-Spark 4.1.4 with Iceberg 1.12.0. S3A reads the raw text: `hadoop-aws:3.4.2` without its 600 MB AWS SDK bundle,
-plus `s3-transfer-manager` and `apache-client` at the SDK version of `iceberg-aws-bundle` (2.54.17).
+| Layer | Table | Rows (2026-12-16) | What it holds |
+|---|---|---|---|
+| raw | `s3://noaa-raw/{ghcnd_hcn,by_year,reference}/version=<NOAA version>/` | 1,218 files + 1 CSV | NOAA's files, unchanged; every version kept |
+| bronze | `noaa_bronze.observations` | 274,369,026 | every observation as published, with source, NOAA version and load time; `years(obs_date)` |
+| silver | `noaa_silver.daily_weather` | 48,234,082 | one row per station-day, only values that passed NOAA's quality checks, °C/°F, mm/in |
+| gold | `noaa_gold.dim_station` | 1,218 | station, state, location, years of record |
+| gold | `noaa_gold.station_monthly` | 1,593,239 | monthly means, extremes, hot/frost days, rain, snow, 1991-2020 normals and anomalies |
+| gold | `noaa_gold.state_annual` | 6,501 | state-year anomaly, precipitation against normal, hot days |
+
+The backfill reads the whole HCN archive (about 30 min with four 1-core executors). The daily run re-lands only NOAA's
+current-year file (`by_year/<year>.csv.gz`, every station worldwide, filtered to HCN) and replaces bronze's current year
+and silver's current decade with `overwritePartitions()`, then rebuilds gold. It skips a NOAA version it already has.
+Spark ignores files whose names start with `_`, hence `latest.txt` rather than `_latest` for the version marker.
 
 ## 4. Trino
 
 ```sh
 helm repo add trino https://trinodb.github.io/charts
+helm install keda kedacore/keda --version 2.21.2 -n keda --create-namespace -f keda/keda-values.yaml
+kubectl apply -f trino/keda-trigger-auth.yaml
 helm install trino trino/trino --version 1.45.0 -n lakehouse -f trino/trino-values.yaml
 kubectl -n lakehouse exec -i deploy/trino-coordinator -- trino < trino/10-view-central-park.sql
 kubectl -n lakehouse exec -i deploy/trino-coordinator -- trino --output-format TSV < trino/20-extremes.sql
 ```
+
+Only the coordinator (1 GiB heap) stays up. A query that finds no worker waits for one, which raises Trino's
+`ClusterSizeMonitor_RequiredWorkers` gauge; KEDA reads it from `/metrics` (with `X-Trino-User`, sent through the
+metrics-api scaler's `apiKey` header mode) and starts a worker. Running and queued queries keep 1 worker per 2 queries,
+up to 4, and five minutes after the last query the workers go back to zero. Trino and Superset prefer the GPU node
+(amd64, 64 GiB) and fall back to the Pis; Superset's Celery worker needs `--concurrency=2` there, or it starts 32.
 
 ## 5. Superset
 

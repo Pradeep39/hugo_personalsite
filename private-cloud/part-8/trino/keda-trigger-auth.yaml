@@ -1,0 +1,13 @@
+# Trino's /metrics wants a user name (X-Trino-User) even without authentication. KEDA's metrics-api scaler sends it
+# through its apiKey mode (method: header, keyParamName: X-Trino-User in the trigger): the "key" is the user name.
+apiVersion: v1
+kind: Secret
+metadata: {name: trino-metrics, namespace: lakehouse}
+stringData: {user: keda}
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata: {name: trino-metrics, namespace: lakehouse}
+spec:
+  secretTargetRef:
+  - {parameter: apiKey, name: trino-metrics, key: user}

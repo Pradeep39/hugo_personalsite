@@ -1,19 +1,82 @@
-# Trino 484 on the Pis: one coordinator and two workers, one catalog "lake" = RustFS's Iceberg REST catalog.
+# Trino 484, preferring the GPU node (falls back to the Pis): one coordinator and two workers, one catalog "lake" = RustFS's Iceberg REST catalog.
 server:
-  workers: 2
+  workers: 0                 # KEDA owns the worker count (0..4), from the coordinator's own /metrics
+  keda:
+    enabled: true
+    pollingInterval: 10
+    cooldownPeriod: 300      # back to zero workers 5 minutes after the last query
+    minReplicaCount: 0
+    maxReplicaCount: 4
+    triggers:
+    # a query that finds no worker waits (query-manager.required-workers=1, up to 5 min) and raises RequiredWorkers
+    - type: metrics-api
+      metricType: Value
+      authenticationRef: {name: trino-metrics}
+      metadata:
+        url: http://trino.lakehouse.svc:8080/metrics
+        format: prometheus
+        authMode: apiKey
+        method: header
+        keyParamName: X-Trino-User
+        valueLocation: trino_execution_name_ClusterSizeMonitor_RequiredWorkers
+        targetValue: "1"
+        activationTargetValue: "0"
+    # one worker per two running queries, and one per queued query
+    - type: metrics-api
+      metricType: Value
+      authenticationRef: {name: trino-metrics}
+      metadata:
+        url: http://trino.lakehouse.svc:8080/metrics
+        format: prometheus
+        authMode: apiKey
+        method: header
+        keyParamName: X-Trino-User
+        valueLocation: trino_execution_name_QueryManager_RunningQueries
+        targetValue: "2"
+        activationTargetValue: "0"
+    - type: metrics-api
+      metricType: Value
+      authenticationRef: {name: trino-metrics}
+      metadata:
+        url: http://trino.lakehouse.svc:8080/metrics
+        format: prometheus
+        authMode: apiKey
+        method: header
+        keyParamName: X-Trino-User
+        valueLocation: trino_execution_name_QueryManager_QueuedQueries
+        targetValue: "1"
+        activationTargetValue: "0"
   config:
     query:
       maxMemory: "2GB"
 coordinator:
-  nodeSelector: {kubernetes.io/arch: arm64}
-  jvm: {maxHeapSize: "1536M"}
+  affinity:
+    nodeAffinity:
+      # prefer the GPU node (amd64, 32 CPUs, 64 GiB) whenever it is up; the Pis are the fallback
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+          - {key: kubernetes.io/hostname, operator: In, values: [hpomen45l]}
+  tolerations:
+  - {key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}
+  jvm: {maxHeapSize: "1G"}        # the only always-on Trino pod: planning and metadata, no query work
   config:
-    query: {maxMemoryPerNode: "768MB"}
+    query: {maxMemoryPerNode: "512MB"}
   resources:
-    requests: {cpu: 250m, memory: 2Gi}
-    limits: {memory: 2560Mi}
+    requests: {cpu: 100m, memory: 1280Mi}
+    limits: {memory: 1536Mi}
 worker:
-  nodeSelector: {kubernetes.io/arch: arm64}
+  affinity:
+    nodeAffinity:
+      # prefer the GPU node (amd64, 32 CPUs, 64 GiB) whenever it is up; the Pis are the fallback
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        preference:
+          matchExpressions:
+          - {key: kubernetes.io/hostname, operator: In, values: [hpomen45l]}
+  tolerations:
+  - {key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}
   jvm: {maxHeapSize: "2G"}
   config:
     query: {maxMemoryPerNode: "1GB"}
