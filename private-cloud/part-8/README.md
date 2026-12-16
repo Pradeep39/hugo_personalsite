@@ -1,6 +1,6 @@
-# Private Cloud, Part 8: tracing the trails of a 2018 data lake on a modern lakehouse
+# Private Cloud, Parts 7 and 8: a lakehouse on RustFS, then analytics and BI with Trino and Superset
 
-Files for Part 8, which rebuilds the 2018 series *Embrace Choice: Curate and Analyze NOAA Weather Dataset using Big
+Files for Part 7 (the Iceberg catalog and the Spark pipeline: `catalog/`, `spark/`, `pipeline/`) and Part 8 (analytics and BI: `trino/`, `keda/`, `superset/`, `kueue/`, `datahub/`, `gateway/`), which together rebuild the 2018 series *Embrace Choice: Curate and Analyze NOAA Weather Dataset using Big
 Data Engines Hive/Spark & Presto*
 ([part 1](https://www.linkedin.com/pulse/embrace-choice-curate-analyze-noaa-weather-dataset-using-alla/),
 [part 2](https://www.linkedin.com/pulse/embrace-choice-curate-analyze-noaa-weather-dataset-using-alla-1),

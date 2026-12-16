@@ -13,7 +13,7 @@ tags: ["Basic", "Multi-lingual"]
 categories: ["Basic"]
 ---
 
-The earlier parts built a private cloud on palm sized Raspberry Pis and kept its traffic post-quantum ready. Everything that needs to be stored as files, from this website to the notebooks' datasets, lives in one place: an S3-compatible object store. This part replaces that object store, and then builds two things on top of the new one: a **lakehouse**, Apache Iceberg tables that Spark, Trino and StarRocks can all query, and an **AI store** for the datasets and model files that the JupyterHub notebooks from [Part 5]({{< relref "posts/Build a Private Cloud with System on Chips/Part 5 - Notebooks with Kueue/index.md" >}}) read and write.
+The earlier parts built a private cloud on palm sized Raspberry Pis and kept its traffic post-quantum ready. Everything that needs to be stored as files, from this website to the notebooks' datasets, lives in one place: an S3-compatible object store. This part replaces that object store, and then builds two things on top of the new one: a **lakehouse**, Apache Iceberg tables that Spark writes and any Iceberg engine can query, and an **AI store** for the datasets and model files that the JupyterHub notebooks from [Part 5]({{< relref "posts/Build a Private Cloud with System on Chips/Part 5 - Notebooks with Kueue/index.md" >}}) read and write.
 
 ### Why a new object store
 
@@ -143,8 +143,52 @@ This website is a Hugo site published into a bucket and served straight out of i
 
 The way back is one line: the route's backend returns to MinIO, whose copy of the site is still there. Every policy, route, command and script is in [website-migration/README.md](https://github.com/Pradeep39/hugo_personalsite/blob/main/private-cloud/part-7/website-migration/README.md).
 
+### Step 7: An Iceberg catalog, built in
+
+An Iceberg table needs a catalog that records which metadata file is its current version. RustFS has one built in: its table catalog is in preview, but it is fully functional and speaks the standard [Iceberg REST catalog spec](https://iceberg.apache.org/rest-catalog-spec/) at `/iceberg/v1`, so there is no Polaris, Nessie or Hive metastore to run beside it. A bucket becomes a warehouse with one command, and the lakehouse gets its own key, limited to two buckets ([`catalog/`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/catalog)):
+
+```
+$ rc admin table warehouse enable rustfs/lakehouse
+$ rc table namespace create lake/lakehouse/noaa_bronze
+```
+
+Requests are signed with SigV4 like any S3 call, so `curl` is enough to look around, and an unsigned request is refused:
+
+```
+$ S3="--aws-sigv4 aws:amz:us-east-1:s3 --user $AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY"
+$ curl -s $S3 http://rustfs-svc.rustfs.svc:9000/iceberg/v1/lakehouse/namespaces
+{"namespaces": [["noaa_bronze"], ["noaa_silver"], ["noaa_gold"]]}
+$ curl -s -o /dev/null -w '%{http_code}\n' http://rustfs-svc.rustfs.svc:9000/iceberg/v1/lakehouse/namespaces
+403
+```
+
+The catalog keeps table metadata under a reserved `.rustfs-table/` prefix that plain S3 calls cannot touch, and it guards the data files with permissions of its own: writing into a table that already exists needs `admin:SetTableMetadata`. Its commits are strict too: it refuses `CREATE OR REPLACE` of an existing table and an overwrite of a table that has no snapshot yet, so jobs create each table once, append the first time and overwrite after that. `rc table show`, `rc table snapshot list` and `rc table metadata show` read the same API from the command line.
+
+### Step 8: Ingest and curate with Spark on Iceberg
+
+The lakehouse's first dataset is an old friend: NOAA's daily weather history for the US Historical Climatology Network, which I curated with Hive, Spark and Presto in a [2018 series](https://www.linkedin.com/pulse/embrace-choice-curate-analyze-noaa-weather-dataset-using-alla/). This time the data flows through layers, so every number can be traced back to the file it came from, and a daily refresh touches only what changed ([`pipeline/`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/pipeline)).
+
+The [Kubeflow Spark Operator](https://github.com/kubeflow/spark-operator) runs the jobs, and Kueue from Part 5 admits them ([`spark/`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/spark)). [`ingest.sh`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/pipeline/ingest.sh) lands NOAA's files in `s3://noaa-raw` unchanged, under the dataset version NOAA stamps on every update, so no load is ever overwritten: a one-time backfill of the HCN archive (1,218 station files, 2.6 GB of fixed-width text), then one 134 MB file a day for the current year. [`noaa_pipeline.py`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/pipeline/noaa_pipeline.py) turns them into three namespaces in the catalog:
+
+| Layer | Table | Rows | Holds |
+|---|---|---|---|
+| bronze | `noaa_bronze.observations` | 274,369,026 | every observation as NOAA published it, with source file, NOAA version and load time |
+| silver | `noaa_silver.daily_weather` | 48,234,082 | one row per station and day, only values that passed NOAA's quality checks |
+| gold | `dim_station`, `station_monthly`, `state_annual` | 1,218 / 1,593,239 / 6,501 | stations, monthly climate with 1991–2020 normals and anomalies, state by year |
+
+The job uses Spark Dynamic Allocation: it starts with one executor and asks for more as tasks back up, up to 15 on the GPU node, and Kueue admits each step as a new slice of an elastic workload. The full backfill takes 12 minutes there, against 32 minutes on four Pi executors; the daily run replaces only the current year in bronze and the current decade in silver. How Kueue lets Spark borrow capacity from Trino, and hands it back, is part of [Part 8]({{< relref "posts/Build a Private Cloud with System on Chips/Part 8 - Analytics and BI with Trino and Superset/index.md" >}}).
+
+### Step 9: An AI store on the same object store
+
+The same RustFS will also be the private cloud's AI store, for the two kinds of data that machine learning moves around:
+
+* **Open model weights.** Models downloaded once from Hugging Face, such as Llama, Qwen or Mistral checkpoints in safetensors format, stored in a `models` bucket and versioned by name and revision, so the notebooks and the RTX 4090 node load them from the LAN instead of the internet.
+* **Training and inference data.** Raw files as objects (images, audio, text corpora) and curated features as Iceberg tables in the same catalog, read in the notebooks with PyIceberg or DuckDB, with snapshots that pin exactly which version of a dataset a model was trained on.
+
+Each JupyterHub user from Part 5 will get a key limited to their own prefix plus read-only access to the shared models and datasets, so a notebook can fine-tune or serve a model on the GPU node without credentials that reach the rest of the store.
+
 ### What comes next
 
 * Retire MinIO once RustFS has run the website for a while: the tenant, its operator and its Longhorn volumes.
-* Add an Iceberg REST catalog, and query the same tables from Spark, Trino and StarRocks.
-* Give the notebooks their own access key and buckets for datasets and model files: the AI store.
+* [Part 8]({{< relref "posts/Build a Private Cloud with System on Chips/Part 8 - Analytics and BI with Trino and Superset/index.md" >}}): analytics and BI on the lakehouse with Trino and Superset, Trino and Spark sharing the cluster through Kueue, and lineage in DataHub.
+* Build the AI store: the `models` and `datasets` buckets, and per-user keys for the notebooks.
