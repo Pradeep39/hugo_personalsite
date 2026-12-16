@@ -1,3 +1,4 @@
+# SUPERSEDED: the Spark queue now shares a cohort with Trino, see ../kueue/kueue-cohort.yaml. Kept for the earlier version.
 # Spark jobs in the lakehouse namespace queue here: 8 CPUs and 16 GiB across the six Pi workers.
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ClusterQueue

@@ -1,0 +1,88 @@
+# Spark and Trino share one cohort, "lakehouse", over two flavors, and Kueue decides where each pod runs:
+#   pi-workers  the six arm64 Pis (the control-plane Pi is tainted)  -> Spark's own share
+#   hpomen45l   the amd64 GPU node, 32 CPUs / 64 GiB                 -> Trino's own share
+# Spark may borrow Trino's idle GPU-node share; Trino reclaims it by preempting Spark (whole application) when it needs it.
+# Trino workers are "interactive" (1000), Spark applications "batch" (100).
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata: {name: pi-workers}
+spec:
+  nodeLabels: {kubernetes.io/arch: arm64}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata: {name: hpomen45l}
+spec:
+  nodeLabels: {kubernetes.io/hostname: hpomen45l}
+  tolerations:
+  - {key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: interactive}           # never name one "default" (see the defaulting deadlock)
+value: 1000
+description: "Interactive SQL: Trino workers"
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: WorkloadPriorityClass
+metadata: {name: batch}
+value: 100
+description: "Batch: Spark applications"
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata: {name: lakehouse}
+spec:
+  cohortName: lakehouse
+  namespaceSelector:
+    matchLabels: {kubernetes.io/metadata.name: lakehouse}
+  queueingStrategy: BestEffortFIFO
+  preemption:
+    reclaimWithinCohort: Any
+    withinClusterQueue: LowerPriority
+  resourceGroups:
+  - coveredResources: [cpu, memory]
+    # Spark: the GPU node first, the Pis as the fallback. With Dynamic Allocation the executor pod set keeps the
+    # flavor it was first admitted with (Kueue v0.21 never splits a pod set across flavors), so executors that start
+    # on the GPU node grow there: up to Spark's 12 CPUs plus whatever of Trino's 4 is idle.
+    flavors:
+    - name: hpomen45l
+      resources:
+      - {name: cpu, nominalQuota: "12"}
+      - {name: memory, nominalQuota: 32Gi}
+    - name: pi-workers
+      resources:
+      - {name: cpu, nominalQuota: "5"}
+      - {name: memory, nominalQuota: 12Gi}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata: {name: trino}
+spec:
+  cohortName: lakehouse
+  namespaceSelector:
+    matchLabels: {kubernetes.io/metadata.name: lakehouse}
+  queueingStrategy: BestEffortFIFO
+  preemption:
+    reclaimWithinCohort: Any
+    withinClusterQueue: LowerPriority
+  resourceGroups:
+  - coveredResources: [cpu, memory]
+    # Trino: the GPU node only. Trino spreads splits evenly and waits for the slowest worker, so one worker on a Pi
+    # made queries 5x slower (636 s with 3 GPU-node workers + 1 Pi worker vs 125 s with 1 GPU-node worker, 2026-12-16).
+    # Spark keeps both flavors: its executors pull tasks, so a slow node only does less of the work.
+    flavors:
+    - name: hpomen45l
+      resources:
+      - {name: cpu, nominalQuota: "4"}
+      - {name: memory, nominalQuota: 20Gi}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata: {name: trino, namespace: lakehouse}
+spec: {clusterQueue: trino}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata: {name: spark, namespace: lakehouse}
+spec: {clusterQueue: lakehouse}

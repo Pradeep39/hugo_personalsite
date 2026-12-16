@@ -17,6 +17,7 @@ namespaces `lakehouse` and `datahub`.
 | [`noaa/`](noaa/) | the first, one-job version that mirrors the 2018 recipe (kept for comparison) |
 | [`trino/`](trino/) | Trino with the same catalog, workers scaled 0..4 by KEDA, the Central Park view, the five questions |
 | [`keda/`](keda/) | KEDA, which scales the Trino workers from the coordinator's own metrics |
+| [`kueue/`](kueue/) | one Kueue cohort for Trino and Spark: flavors, priorities, Dynamic Allocation, partial preemption |
 | [`superset/`](superset/) | PostgreSQL, Valkey and Superset (SQL Lab, the dashboard, Dex sign-in) |
 | [`datahub/`](datahub/) | DataHub with its own OpenSearch and Kafka, the ingestion recipes and Spark lineage |
 | [`gateway/`](gateway/) | certificates, routes and the GitHub sign-in for superset. and datahub.pradeepr.cloud |
@@ -46,7 +47,7 @@ helm install spark-operator spark-operator/spark-operator --version 2.6.1 -n spa
   -f spark/spark-operator-values.yaml
 # merge spark/kueue-values-spark.yaml into the Kueue values from Part 5, then:
 helm upgrade kueue oci://registry.k8s.io/kueue/charts/kueue --version 0.21.0 -n kueue-system -f kueue-values.yaml
-kubectl apply -f spark/kueue-queues.yaml          # ClusterQueue lakehouse (8 CPUs, 16 GiB), LocalQueue spark
+kubectl apply -f kueue/kueue-cohort.yaml          # cohort lakehouse: ClusterQueues trino + lakehouse, see kueue/README.md
 ```
 
 ## 3. The pipeline: raw, bronze, silver, gold

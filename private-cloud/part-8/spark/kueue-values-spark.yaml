@@ -1,7 +1,10 @@
-# Added to the Kueue Helm values from Part 5: the alpha SparkApplication integration (Kueue v0.21).
+# Added to the Kueue Helm values from Part 5 (Kueue v0.21): the SparkApplication integration, Spark Dynamic Allocation
+# as elastic workloads, and partial preemption (KEP-975). The queues themselves are in ../kueue/kueue-cohort.yaml.
 controllerManager:
   featureGates:
     - {name: SparkApplicationIntegration, enabled: true}
+    - {name: ElasticJobsViaWorkloadSlicesForSparkApplication, enabled: true}
+    - {name: PartialPreemption, enabled: true}
 managerConfig:
   mode: structured
   structuredOverrides:

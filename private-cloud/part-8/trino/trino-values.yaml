@@ -67,16 +67,17 @@ coordinator:
     requests: {cpu: 100m, memory: 1280Mi}
     limits: {memory: 1536Mi}
 worker:
-  affinity:
-    nodeAffinity:
-      # prefer the GPU node (amd64, 32 CPUs, 64 GiB) whenever it is up; the Pis are the fallback
-      preferredDuringSchedulingIgnoredDuringExecution:
-      - weight: 100
-        preference:
-          matchExpressions:
-          - {key: kubernetes.io/hostname, operator: In, values: [hpomen45l]}
-  tolerations:
-  - {key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}
+  # Kueue: every worker pod is a Workload in LocalQueue "trino" (plain-pod integration), at priority "interactive"
+  labels:
+    kueue.x-k8s.io/queue-name: trino
+    kueue.x-k8s.io/priority-class: interactive
+  # a worker that is scaled down or evicted finishes its running tasks first (Trino graceful shutdown)
+  gracefulShutdown:
+    enabled: true
+    gracePeriodSeconds: 60
+    user: admin
+  terminationGracePeriodSeconds: 130
+  # no node preference here: Kueue places each worker through its flavor (hpomen45l first, then pi-workers)
   jvm: {maxHeapSize: "2G"}
   config:
     query: {maxMemoryPerNode: "1GB"}
