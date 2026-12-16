@@ -1,6 +1,6 @@
 # Single sign-on for the RustFS console
 
-From [Private Cloud, Part 7](https://rustfs.pradeepr.cloud/mysite/public/posts/build-a-private-cloud-with-system-on-chips/part-7---mounting-a-lakehouse-and-an-ai-store-on-a-new-object-store.html): the RustFS console signs in with the same GitHub identity as the rest of the
+From [Private Cloud, Part 7](https://rustfs.pradeepr.cloud/mysite/public/posts/build-a-private-cloud-with-system-on-chips/part-7---mount-a-lakehouse-and-an-ai-store-on-a-new-object-store.html): the RustFS console signs in with the same GitHub identity as the rest of the
 private cloud, through Dex, so there is no second login form.
 
 | File | What it is |

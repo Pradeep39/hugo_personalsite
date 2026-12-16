@@ -1,6 +1,6 @@
 # Private Cloud, Part 7: RustFS, a lakehouse and an AI store
 
-Files from [Part 7 - Mounting a Lakehouse and an AI Store on a new Object store](https://rustfs.pradeepr.cloud/mysite/public/posts/build-a-private-cloud-with-system-on-chips/part-7---mounting-a-lakehouse-and-an-ai-store-on-a-new-object-store.html).
+Files from [Part 7 - Mount a Lakehouse and an AI Store on a new Object store](https://rustfs.pradeepr.cloud/mysite/public/posts/build-a-private-cloud-with-system-on-chips/part-7---mount-a-lakehouse-and-an-ai-store-on-a-new-object-store.html).
 
 | Folder | What it covers |
 |---|---|

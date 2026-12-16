@@ -1,6 +1,6 @@
 # Moving a static website from MinIO to RustFS
 
-From [Private Cloud, Part 7](https://rustfs.pradeepr.cloud/mysite/public/posts/build-a-private-cloud-with-system-on-chips/part-7---mounting-a-lakehouse-and-an-ai-store-on-a-new-object-store.html): a Hugo site published into a bucket and served straight out of it, moved from
+From [Private Cloud, Part 7](https://rustfs.pradeepr.cloud/mysite/public/posts/build-a-private-cloud-with-system-on-chips/part-7---mount-a-lakehouse-and-an-ai-store-on-a-new-object-store.html): a Hugo site published into a bucket and served straight out of it, moved from
 MinIO to RustFS with MinIO left untouched as the fallback.
 
 | File | What it is |
