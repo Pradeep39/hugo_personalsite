@@ -1,11 +1,11 @@
 ---
-title: "Part 7 - Mount a Lakehouse and an AI Store on a new Object store"
+title: "Part 7 - Mount a Lakehouse and an AI Store"
 date: 2026-12-15
 description: "Build a personal private cloud with palm sized system on chips (SoCs)"
 draft: true
 menu:
   sidebar:
-    name: "Part 7 - Mount a Lakehouse and an AI Store on a new Object store"
+    name: "Part 7 - Mount a Lakehouse and an AI Store"
     identifier: mounting-a-lakehouse-and-an-ai-store-on-a-new-object-store
     parent: private-cloud
     weight: 20

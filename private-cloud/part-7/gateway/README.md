@@ -1,6 +1,6 @@
 # Publishing RustFS through Envoy Gateway
 
-From [Private Cloud, Part 7](https://rustfs.pradeepr.cloud/mysite/public/posts/build-a-private-cloud-with-system-on-chips/part-7---mount-a-lakehouse-and-an-ai-store-on-a-new-object-store.html): two public hostnames for RustFS, the S3 API at `rustfs.pradeepr.cloud` and the
+From [Private Cloud, Part 7](https://rustfs.pradeepr.cloud/mysite/public/posts/build-a-private-cloud-with-system-on-chips/part-7---mount-a-lakehouse-and-an-ai-store.html): two public hostnames for RustFS, the S3 API at `rustfs.pradeepr.cloud` and the
 console at `rustfs.console.pradeepr.cloud`, through Envoy Gateway with Let's Encrypt certificates.
 
 | File | What it is |
