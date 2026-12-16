@@ -1,0 +1,11 @@
+# Added to the Kueue Helm values from Part 5: the alpha SparkApplication integration (Kueue v0.21).
+controllerManager:
+  featureGates:
+    - {name: SparkApplicationIntegration, enabled: true}
+managerConfig:
+  mode: structured
+  structuredOverrides:
+    managedJobsNamespaceSelector:
+      matchLabels: {kueue-managed: "true"}
+    integrations:
+      frameworks: ["pod", "sparkoperator.k8s.io/sparkapplication"]

@@ -1,0 +1,15 @@
+# Superset's dashboards, charts and datasets, linked to the Trino tables they query.
+source:
+  type: superset
+  config:
+    connect_uri: http://superset.lakehouse.svc:8088
+    username: admin
+    password: ${SUPERSET_ADMIN_PASSWORD}
+    provider: db
+    env: PROD
+    ingest_datasets: true        # Superset's datasets, each linked upstream to its Trino table
+    database_alias:
+      Weather Lakehouse: lake
+sink:
+  type: datahub-rest
+  config: {server: "http://datahub-datahub-gms.datahub.svc:8080", token: "${DATAHUB_TOKEN}"}

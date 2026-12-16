@@ -1,0 +1,71 @@
+# Parts 1 and 2 of the 2018 series, redone: one PySpark job curates the raw NOAA files into Iceberg tables
+# in RustFS's built-in Iceberg REST catalog. Kueue admits it from the lakehouse queue (8 CPUs, 16 GiB).
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: noaa-curate
+  namespace: lakehouse
+  labels:
+    kueue.x-k8s.io/queue-name: spark
+spec:
+  type: Python
+  mode: cluster
+  pythonVersion: "3"
+  sparkVersion: 4.1.4
+  image: spark:4.1.4-scala2.13-java21-python3-ubuntu
+  imagePullPolicy: IfNotPresent
+  mainApplicationFile: local:///opt/jobs/noaa_curate.py
+  restartPolicy: {type: Never}
+  sparkConf:
+    spark.jars.packages: >-
+      org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0,org.apache.iceberg:iceberg-aws-bundle:1.12.0,org.apache.hadoop:hadoop-aws:3.4.2,software.amazon.awssdk:s3-transfer-manager:2.54.17,software.amazon.awssdk:apache-client:2.54.17,io.acryl:acryl-spark-lineage_2.13:1.9.0.5
+    spark.jars.excludes: software.amazon.awssdk:bundle      # iceberg-aws-bundle carries the AWS SDK (2.54.17); S3A also needs its transfer manager and Apache HTTP client
+    spark.jars.ivy: /tmp/ivy
+    spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+    # RustFS's Iceberg REST catalog (warehouse = bucket "lakehouse"), requests signed with SigV4
+    spark.sql.catalog.lake: org.apache.iceberg.spark.SparkCatalog
+    spark.sql.catalog.lake.type: rest
+    spark.sql.catalog.lake.uri: http://rustfs-svc.rustfs.svc:9000/iceberg
+    spark.sql.catalog.lake.warehouse: lakehouse
+    spark.sql.catalog.lake.prefix: lakehouse
+    spark.sql.catalog.lake.rest.sigv4-enabled: "true"
+    spark.sql.catalog.lake.rest.signing-name: s3
+    spark.sql.catalog.lake.rest.signing-region: us-east-1
+    spark.sql.catalog.lake.io-impl: org.apache.iceberg.aws.s3.S3FileIO
+    spark.sql.catalog.lake.s3.endpoint: http://rustfs-svc.rustfs.svc:9000
+    spark.sql.catalog.lake.s3.path-style-access: "true"
+    spark.sql.defaultCatalog: lake
+    # the raw text files, read through S3A
+    spark.hadoop.fs.s3a.endpoint: http://rustfs-svc.rustfs.svc:9000
+    spark.hadoop.fs.s3a.endpoint.region: us-east-1
+    spark.hadoop.fs.s3a.path.style.access: "true"
+    spark.hadoop.fs.s3a.connection.ssl.enabled: "false"
+    spark.hadoop.fs.s3a.aws.credentials.provider: software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider
+    spark.sql.shuffle.partitions: "48"
+    # lineage to DataHub: every read and write of this job becomes a DataJob with its input and output datasets
+    spark.extraListeners: datahub.spark.DatahubSparkListener
+    spark.datahub.rest.server: http://datahub-datahub-gms.datahub.svc:8080
+    spark.datahub.metadata.dataset.env: PROD
+    spark.datahub.metadata.dataset.hivePlatformAlias: iceberg   # catalog tables are Iceberg, named like DataHub's Iceberg source
+  volumes:
+  - name: jobs
+    configMap: {name: noaa-jobs}
+  driver:
+    cores: 1
+    memory: 2g
+    serviceAccount: spark-operator-spark
+    nodeSelector: {kubernetes.io/arch: arm64}
+    envFrom: [{secretRef: {name: lakehouse-s3}}]
+    env:
+    - {name: AWS_REGION, value: us-east-1}
+    - name: DATAHUB_TOKEN
+      valueFrom: {secretKeyRef: {name: datahub-token, key: token}}
+    volumeMounts: [{name: jobs, mountPath: /opt/jobs}]
+  executor:
+    instances: 3
+    cores: 2
+    memory: 2g
+    nodeSelector: {kubernetes.io/arch: arm64}
+    envFrom: [{secretRef: {name: lakehouse-s3}}]
+    env: [{name: AWS_REGION, value: us-east-1}]
+    volumeMounts: [{name: jobs, mountPath: /opt/jobs}]

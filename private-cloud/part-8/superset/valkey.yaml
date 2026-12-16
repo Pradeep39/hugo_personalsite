@@ -1,0 +1,25 @@
+# Superset's cache and Celery broker: a single Valkey, no persistence.
+apiVersion: v1
+kind: Service
+metadata: {name: valkey, namespace: lakehouse}
+spec:
+  selector: {app: valkey}
+  ports: [{port: 6379, targetPort: 6379}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: valkey, namespace: lakehouse}
+spec:
+  selector: {matchLabels: {app: valkey}}
+  template:
+    metadata: {labels: {app: valkey}}
+    spec:
+      nodeSelector: {kubernetes.io/arch: arm64}
+      containers:
+      - name: valkey
+        image: valkey/valkey:9-alpine
+        args: ["--save", "", "--appendonly", "no", "--maxmemory", "200mb", "--maxmemory-policy", "allkeys-lru"]
+        ports: [{containerPort: 6379}]
+        resources:
+          requests: {cpu: 50m, memory: 64Mi}
+          limits: {memory: 256Mi}

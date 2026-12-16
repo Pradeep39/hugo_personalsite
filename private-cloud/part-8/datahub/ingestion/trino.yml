@@ -1,0 +1,17 @@
+# Trino's catalog "lake": the same tables (linked to their Iceberg siblings) plus the views defined in Trino.
+source:
+  type: trino
+  config:
+    host_port: trino.lakehouse.svc:8080
+    database: lake
+    username: datahub
+    env: PROD
+    include_views: true
+    schema_pattern:
+      deny: [information_schema, system]
+    ingest_lineage_to_connectors: true
+    catalog_to_connector_details:
+      lake: {connector_platform: iceberg}
+sink:
+  type: datahub-rest
+  config: {server: "http://datahub-datahub-gms.datahub.svc:8080", token: "${DATAHUB_TOKEN}"}

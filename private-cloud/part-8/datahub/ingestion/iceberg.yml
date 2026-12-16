@@ -1,0 +1,22 @@
+# The Iceberg tables in RustFS's catalog: schemas, partitioning, snapshots, row counts.
+source:
+  type: iceberg
+  config:
+    env: PROD
+    catalog:
+      lake:
+        type: rest
+        uri: http://rustfs-svc.rustfs.svc:9000/iceberg
+        warehouse: lakehouse
+        rest.sigv4-enabled: "true"
+        rest.signing-name: s3
+        rest.signing-region: us-east-1
+        s3.endpoint: http://rustfs-svc.rustfs.svc:9000
+        s3.region: us-east-1
+        s3.path-style-access: "true"
+        s3.access-key-id: ${AWS_ACCESS_KEY_ID}
+        s3.secret-access-key: ${AWS_SECRET_ACCESS_KEY}
+    profiling: {enabled: false}
+sink:
+  type: datahub-rest
+  config: {server: "http://datahub-datahub-gms.datahub.svc:8080", token: "${DATAHUB_TOKEN}"}

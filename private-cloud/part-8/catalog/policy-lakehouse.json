@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {"Effect": "Allow", "Action": ["s3:*"],
+     "Resource": ["arn:aws:s3:::lakehouse", "arn:aws:s3:::lakehouse/*", "arn:aws:s3:::noaa-raw", "arn:aws:s3:::noaa-raw/*"]},
+    {"Effect": "Allow",
+     "Action": ["admin:GetTableCatalog", "admin:GetTableBucket",
+                "admin:GetTableNamespace", "admin:SetTableNamespace", "admin:UpdateTableNamespaceProperties", "admin:DeleteTableNamespace",
+                "admin:GetTable", "admin:SetTable", "admin:CreateTable", "admin:ClaimTableLocation", "admin:RegisterTable",
+                "admin:CommitTable", "admin:DeleteTable", "admin:GetTableMetadataLocation", "admin:GetTableMetadata",
+                "admin:SetTableMetadata"],
+     "Resource": ["arn:aws:s3:::lakehouse", "arn:aws:s3:::lakehouse/*"]}
+  ]
+}

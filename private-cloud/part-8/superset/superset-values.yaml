@@ -1,0 +1,74 @@
+# Apache Superset 6.1.0: SQL Lab and dashboards on Trino. Metadata in the shared lakehouse PostgreSQL, cache in Valkey.
+# The DB password, secret key and admin password come from --set at install time (see README), never from this file.
+image:
+  repository: apache/superset
+  tag: 6.1.0
+postgresql: {enabled: false}
+redis: {enabled: false}
+database:
+  host: postgres.lakehouse.svc
+  port: 5432
+  user: superset
+  name: superset
+cache:
+  host: valkey.lakehouse.svc
+  port: 6379
+nodeSelector: {kubernetes.io/arch: arm64}
+bootstrapScript: |
+  #!/bin/bash
+  uv pip install --quiet psycopg2-binary trino authlib || pip install --quiet psycopg2-binary trino authlib
+  if [ ! -f ~/bootstrap ]; then echo "bootstrapped" > ~/bootstrap; fi
+extraEnvRaw:
+- name: SUPERSET_OIDC_CLIENT_SECRET
+  valueFrom: {secretKeyRef: {name: superset-oidc, key: client-secret}}
+configOverrides:
+  proxy: |
+    ENABLE_PROXY_FIX = True
+    FEATURE_FLAGS = {"ENABLE_TEMPLATE_PROCESSING": True}
+  sso: |
+    # Sign in with GitHub through Dex (the same identity the gateway already checked). The REST API keeps its
+    # password login for the admin account, which DataHub's Superset ingestion uses.
+    import os
+    from flask_appbuilder.security.manager import AUTH_OAUTH
+    from superset.security import SupersetSecurityManager
+
+    AUTH_TYPE = AUTH_OAUTH
+    AUTH_USER_REGISTRATION = True
+    AUTH_USER_REGISTRATION_ROLE = "Gamma"
+    AUTH_ROLES_MAPPING = {"superset-admins": ["Admin"]}
+    AUTH_ROLES_SYNC_AT_LOGIN = True
+    SUPERSET_ADMINS = {"Pradeep39"}
+    OAUTH_PROVIDERS = [{
+        "name": "dex", "icon": "fa-github", "token_key": "access_token",
+        "remote_app": {
+            "client_id": "superset",
+            "client_secret": os.environ["SUPERSET_OIDC_CLIENT_SECRET"],
+            "server_metadata_url": "https://auth.pradeepr.cloud/dex/.well-known/openid-configuration",
+            "client_kwargs": {"scope": "openid profile email"},
+        },
+    }]
+
+    class DexSecurityManager(SupersetSecurityManager):
+        def oauth_user_info(self, provider, response=None):
+            me = self.appbuilder.sm.oauth_remotes[provider].userinfo()
+            login = me.get("preferred_username") or me["email"].split("@")[0]
+            return {"username": login, "email": me.get("email"), "first_name": me.get("name") or login,
+                    "last_name": "", "role_keys": ["superset-admins"] if login in SUPERSET_ADMINS else []}
+
+    CUSTOM_SECURITY_MANAGER = DexSecurityManager
+supersetNode:
+  resources:
+    requests: {cpu: 200m, memory: 768Mi}
+    limits: {memory: 1536Mi}
+supersetWorker:
+  resources:
+    requests: {cpu: 100m, memory: 512Mi}
+    limits: {memory: 1Gi}
+init:
+  loadExamples: false
+  createAdmin: true
+  adminUser:
+    username: admin
+    firstname: Superset
+    lastname: Admin
+    email: admin@pradeepr.cloud

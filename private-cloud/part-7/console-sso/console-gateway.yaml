@@ -14,10 +14,16 @@ spec:
   hostnames:
   - rustfs.console.pradeepr.cloud
   rules:
+  # Only a browser page load (Accept: text/html) of "/" starts the sign-in; the console's own S3 calls,
+  # such as GET /?x-id=ListBuckets, also go to "/" and must reach RustFS.
   - matches:
     - path:
         type: Exact
         value: /
+      headers:
+      - name: Accept
+        type: RegularExpression
+        value: "(?i).*text/html.*"
     filters:
     - type: RequestRedirect
       requestRedirect:

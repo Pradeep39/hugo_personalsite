@@ -1,0 +1,43 @@
+# Step 1 of the 2018 series, redone: fetch the GHCN-Daily HCN files from NOAA and land them, unchanged, in RustFS.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: noaa-ingest-raw
+  namespace: lakehouse
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector: {kubernetes.io/arch: arm64}
+      containers:
+      - name: ingest
+        image: alpine:3.22
+        envFrom: [{secretRef: {name: lakehouse-s3}}]
+        resources:
+          requests: {cpu: 500m, memory: 256Mi}
+        command: ["sh", "-euc"]
+        args:
+        - |
+          apk add -q curl
+          cd /work
+          RC_VER=v0.1.38; RC_TGZ=rustfs-cli-linux-arm64-$RC_VER.tar.gz
+          curl -sSLO https://github.com/rustfs/cli/releases/download/$RC_VER/$RC_TGZ
+          curl -sSLO https://github.com/rustfs/cli/releases/download/$RC_VER/$RC_TGZ.sha256
+          sha256sum -c $RC_TGZ.sha256 && tar xzf $RC_TGZ && RC=$(find . -name rc -type f | head -1)
+          $RC alias set lake http://rustfs-svc.rustfs.svc:9000 "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" >/dev/null
+          BASE=https://www.ncei.noaa.gov/pub/data/ghcn/daily
+          curl -sSfO $BASE/ghcnd_hcn.tar.gz
+          curl -sSfO $BASE/ghcnd-stations.txt
+          curl -sSfO $BASE/readme.txt
+          tar xzf ghcnd_hcn.tar.gz
+          echo "files: $(ls ghcnd_hcn | wc -l), size: $(du -sh ghcnd_hcn | cut -f1)"
+          $RC mirror --overwrite --no-progress ghcnd_hcn lake/noaa-raw/ghcnd_hcn
+          $RC cp ghcnd-stations.txt lake/noaa-raw/ghcnd_stations/ghcnd-stations.txt
+          $RC cp readme.txt lake/noaa-raw/readme.txt
+          $RC du lake/noaa-raw
+        volumeMounts: [{name: work, mountPath: /work}]
+      volumes:
+      - name: work
+        emptyDir: {sizeLimit: 4Gi}

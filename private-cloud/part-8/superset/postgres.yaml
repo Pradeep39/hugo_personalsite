@@ -1,0 +1,41 @@
+# One small PostgreSQL for the lakehouse tools' own metadata (Superset; later DataHub), on a Longhorn volume.
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: lakehouse}
+spec:
+  selector: {app: postgres}
+  ports: [{port: 5432, targetPort: 5432}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: postgres, namespace: lakehouse}
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      nodeSelector: {kubernetes.io/arch: arm64}
+      containers:
+      - name: postgres
+        image: postgres:17-alpine
+        env:
+        - {name: POSTGRES_USER, value: postgres}
+        - name: POSTGRES_PASSWORD
+          valueFrom: {secretKeyRef: {name: lakehouse-postgres, key: postgres}}
+        - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+        ports: [{containerPort: 5432}]
+        readinessProbe:
+          exec: {command: [pg_isready, -U, postgres]}
+          periodSeconds: 10
+        resources:
+          requests: {cpu: 100m, memory: 256Mi}
+          limits: {memory: 1Gi}
+        volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+  volumeClaimTemplates:
+  - metadata: {name: data}
+    spec:
+      accessModes: [ReadWriteOnce]
+      storageClassName: longhorn
+      resources: {requests: {storage: 5Gi}}

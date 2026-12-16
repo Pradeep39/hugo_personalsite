@@ -102,12 +102,14 @@ $ rc admin policy create rustfs Pradeep39 policy-Pradeep39.json
 ✓ Policy 'Pradeep39' created successfully.
 ```
 
-Two last changes at the gateway. RustFS keeps each sign-in's state on the server that started it, so the request that starts the sign-in and the callback that finishes it must reach the same pod: a cookie pins each browser to one server. And the console's bare hostname now starts the sign-in directly, so its login form never appears:
+Two last changes at the gateway. RustFS keeps each sign-in's state on the server that started it, so the request that starts the sign-in and the callback that finishes it must reach the same pod: a cookie pins each browser to one server. And a browser opening the console's bare hostname now starts the sign-in directly, so its login form never appears. The match is limited to page loads (`Accept: text/html`), because the console's own S3 calls, such as `GET /?x-id=ListBuckets`, also go to `/`; without that limit they are redirected too and the bucket list fails to load:
 
 ```
   rules:
   - matches:
     - path: {type: Exact, value: /}
+      headers:
+      - {name: Accept, type: RegularExpression, value: "(?i).*text/html.*"}
     filters:
     - type: RequestRedirect
       requestRedirect:

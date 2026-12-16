@@ -1,0 +1,60 @@
+# DataHub v1.10.0 on the Pis (images are multi-arch). Prerequisites are our own: OpenSearch 2.19 and Kafka 4 (KRaft)
+# in this namespace, PostgreSQL shared with Superset in ns lakehouse. Schema registry: INTERNAL (served by GMS).
+global:
+  graph_service_impl: elasticsearch
+  elasticsearch:
+    host: opensearch.datahub.svc
+    port: "9200"
+  kafka:
+    bootstrap:
+      server: kafka.datahub.svc:9092
+    schemaregistry:
+      type: INTERNAL
+  sql:
+    datasource:
+      host: postgres.lakehouse.svc:5432
+      hostForpostgresqlClient: postgres.lakehouse.svc
+      port: "5432"
+      url: jdbc:postgresql://postgres.lakehouse.svc:5432/datahub
+      driver: org.postgresql.Driver
+      database: datahub
+      username: datahub
+      password:
+        secretRef: datahub-postgres
+        secretKey: postgres-password
+datahub-gms:
+  service: {type: ClusterIP}     # the chart defaults to LoadBalancer, which takes a MetalLB LAN IP
+  nodeSelector: {kubernetes.io/arch: arm64}
+  resources:
+    requests: {cpu: 250m, memory: 1536Mi}
+    limits: {memory: 2Gi}
+datahub-frontend:
+  service: {type: ClusterIP}
+  nodeSelector: {kubernetes.io/arch: arm64}
+  defaultUserCredentials:
+    randomAdminPassword: true
+  # Sign in with GitHub through Dex; the user name is the GitHub login (Dex's preferred_username).
+  oidcAuthentication:
+    enabled: true
+    provider: other
+    clientId: datahub
+    clientSecretRef: {secretRef: datahub-oidc, secretKey: client-secret}
+    discoveryUri: https://auth.pradeepr.cloud/dex/.well-known/openid-configuration
+    oidcBaseUrl: https://datahub.pradeepr.cloud
+    user_name_claim: preferred_username
+    user_name_claim_regex: "(.*)"
+    scope: "openid profile email"
+  resources:
+    requests: {cpu: 100m, memory: 640Mi}
+    limits: {memory: 1Gi}
+acryl-datahub-actions:
+  nodeSelector: {kubernetes.io/arch: arm64}
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 768Mi}
+datahubSystemUpdate:
+  nodeSelector: {kubernetes.io/arch: arm64}
+datahubUpgrade:
+  nodeSelector: {kubernetes.io/arch: arm64}
+datahubSystemCronHourly:
+  nodeSelector: {kubernetes.io/arch: arm64}

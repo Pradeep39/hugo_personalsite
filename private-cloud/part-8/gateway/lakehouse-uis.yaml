@@ -1,0 +1,111 @@
+# Lakehouse UIs through Envoy Gateway (2026-12-15). Needs CNAMEs superset/datahub.pradeepr.cloud -> pradeepr.cloud,
+# plus the https-superset / https-datahub listeners in 20-gateway.yaml, 45 (namespaces) and 48 (listeners).
+# ---------------- superset.pradeepr.cloud -> superset:8088 (ns lakehouse), behind the GitHub sign-in, then the app's own Dex sign-in
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: letsencrypt-prod, namespace: lakehouse}
+spec:
+  acme:
+    email: you@example.com   # your email for Let's Encrypt
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef: {name: letsencrypt-prod-account}
+    solvers:
+    - http01:
+        gatewayHTTPRoute:
+          parentRefs:
+          - {group: gateway.networking.k8s.io, kind: Gateway, name: public, namespace: gateway, sectionName: http}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: superset, namespace: lakehouse}
+spec:
+  secretName: superset-tls
+  dnsNames: [superset.pradeepr.cloud]
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: letsencrypt-prod, kind: Issuer}
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata: {name: allow-gateway-public-certificates, namespace: lakehouse}
+spec:
+  from: [{group: gateway.networking.k8s.io, kind: Gateway, namespace: gateway}]
+  to: [{group: "", kind: Secret}]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: superset, namespace: lakehouse}
+spec:
+  parentRefs:
+  - {name: public, namespace: gateway, sectionName: https-superset}
+  hostnames: ["superset.pradeepr.cloud"]
+  rules:
+  - backendRefs:
+    - {name: superset, port: 8088}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: {name: github-sign-in, namespace: lakehouse}
+spec:
+  targetRefs:
+  - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: superset}
+  extAuth:
+    headersToExtAuth: ["cookie", "x-forwarded-proto", "x-forwarded-for", "x-auth-request-redirect"]
+    http:
+      backendRefs:
+      - {name: oauth2-proxy, namespace: auth, port: 4180}
+      pathOverride: /
+---
+# ---------------- datahub.pradeepr.cloud -> datahub-datahub-frontend:9002 (ns datahub), behind the GitHub sign-in, then the app's own Dex sign-in
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata: {name: letsencrypt-prod, namespace: datahub}
+spec:
+  acme:
+    email: you@example.com   # your email for Let's Encrypt
+    server: https://acme-v02.api.letsencrypt.org/directory
+    privateKeySecretRef: {name: letsencrypt-prod-account}
+    solvers:
+    - http01:
+        gatewayHTTPRoute:
+          parentRefs:
+          - {group: gateway.networking.k8s.io, kind: Gateway, name: public, namespace: gateway, sectionName: http}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: datahub, namespace: datahub}
+spec:
+  secretName: datahub-tls
+  dnsNames: [datahub.pradeepr.cloud]
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: letsencrypt-prod, kind: Issuer}
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata: {name: allow-gateway-public-certificates, namespace: datahub}
+spec:
+  from: [{group: gateway.networking.k8s.io, kind: Gateway, namespace: gateway}]
+  to: [{group: "", kind: Secret}]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: datahub, namespace: datahub}
+spec:
+  parentRefs:
+  - {name: public, namespace: gateway, sectionName: https-datahub}
+  hostnames: ["datahub.pradeepr.cloud"]
+  rules:
+  - backendRefs:
+    - {name: datahub-datahub-frontend, port: 9002}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: {name: github-sign-in, namespace: datahub}
+spec:
+  targetRefs:
+  - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: datahub}
+  extAuth:
+    headersToExtAuth: ["cookie", "x-forwarded-proto", "x-forwarded-for", "x-auth-request-redirect"]
+    http:
+      backendRefs:
+      - {name: oauth2-proxy, namespace: auth, port: 4180}
+      pathOverride: /
