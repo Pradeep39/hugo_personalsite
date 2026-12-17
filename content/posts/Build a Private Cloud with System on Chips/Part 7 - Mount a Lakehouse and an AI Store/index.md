@@ -164,7 +164,7 @@ The [Kubeflow Spark Operator](https://github.com/kubeflow/spark-operator) runs t
 | silver | `noaa_silver.daily_weather` | 48,234,082 | one row per station and day, only values that passed NOAA's quality checks |
 | gold | `dim_station`, `station_monthly`, `state_annual` | 1,218 / 1,593,239 / 6,501 | stations, monthly climate with 1991–2020 normals and anomalies, state by year |
 
-The job uses Spark Dynamic Allocation: it starts with one executor and asks for more as tasks back up, up to 15 on the GPU node, and Kueue admits each step as a new slice of an elastic workload. The full backfill takes 12 minutes there, against 32 minutes on four Pi executors; the daily run replaces only the current year in bronze and the current decade in silver. How Kueue lets Spark borrow capacity from Trino, and hands it back, is part of [Part 8]({{< relref "posts/Build a Private Cloud with System on Chips/Part 8 - Analytics and BI with Trino and Superset/index.md" >}}).
+The job uses Spark Dynamic Allocation: it starts with one executor and asks for more as tasks back up, up to 15 on the GPU node, and Kueue admits each step as a new slice of an elastic workload. The full backfill takes 12 minutes there, against 32 minutes on four Pi executors; the daily run replaces only the current year in bronze and the current decade in silver. How Kueue lets Spark borrow capacity from Trino, and hands it back, is the subject of Part 8.
 
 ### Step 9: An AI store on the same object store
 
@@ -178,5 +178,5 @@ Each JupyterHub user from Part 5 will get a key limited to their own prefix plus
 ### What comes next
 
 * Retire MinIO once RustFS has run the website for a while: the tenant, its operator and its Longhorn volumes.
-* [Part 8]({{< relref "posts/Build a Private Cloud with System on Chips/Part 8 - Analytics and BI with Trino and Superset/index.md" >}}): analytics and BI on the lakehouse with Trino and Superset, Trino and Spark sharing the cluster through Kueue, and lineage in DataHub.
+* Part 8, coming next: analytics and BI on the lakehouse with Trino and Superset, Trino and Spark sharing the cluster through Kueue, and lineage in DataHub.
 * Build the AI store: the `models` and `datasets` buckets, and per-user keys for the notebooks.
