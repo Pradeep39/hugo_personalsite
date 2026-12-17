@@ -2,7 +2,7 @@
 title: "Part 7 - Mount a Lakehouse and an AI Store"
 date: 2026-12-15
 description: "Build a personal private cloud with palm sized system on chips (SoCs)"
-draft: true
+draft: false
 menu:
   sidebar:
     name: "Part 7 - Mount a Lakehouse and an AI Store"
