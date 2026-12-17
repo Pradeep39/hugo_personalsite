@@ -123,29 +123,17 @@ Both listeners report `Programmed`, and each hostname answers the way it should:
 
 ### Step 5: Single sign-on for the console
 
-The gateway already asks for a GitHub sign-in before the console loads, and MinIO's console then asks again with a login form of its own. RustFS can sign in through any OpenID Connect provider, so its console can use the same GitHub identity through Dex:
+The gateway already asks for a GitHub sign-in, and MinIO's console used to ask again with a form of its own. RustFS signs in through any OpenID Connect provider, so its console uses the same GitHub identity through Dex: RustFS reads the GitHub login from Dex's `preferred_username` claim and grants the RustFS policy of the same name, created with [`rc`](https://github.com/rustfs/cli), RustFS's own command-line client. Opening `https://rustfs.console.pradeepr.cloud` now takes one GitHub sign-in and no login form. The manifests, commands and scripts are in [console-sso/README.md](https://github.com/Pradeep39/hugo_personalsite/blob/main/private-cloud/part-7/console-sso/README.md).
 
-* Dex gets a client for the console, allowed to send people back only to the console's own callback.
-* RustFS gets its OpenID settings through the Helm values. It reads the `preferred_username` claim, which Dex fills with the GitHub login, and grants the RustFS policy of the same name, so a GitHub account without a matching policy can sign in but gets no access.
-* That policy, named after my GitHub login with the rules of the built-in `consoleAdmin`, is created with [`rc`](https://github.com/rustfs/cli), RustFS's own command-line client; MinIO's `mc` is archived.
-* At the gateway, the console's bare hostname starts the sign-in directly, and a cookie keeps each browser on one RustFS server, because a sign-in's state lives on the server that started it.
-
-Opening `https://rustfs.console.pradeepr.cloud` now takes one GitHub sign-in, and the console opens without a login form. The full walk-through, with every manifest, command and script, is in [console-sso/README.md](https://github.com/Pradeep39/hugo_personalsite/blob/main/private-cloud/part-7/console-sso/README.md).
+![The RustFS console after one GitHub sign-in: no login form, the buckets, then the S3 Tables view of the built-in Iceberg REST catalog](rustfs-console-sso.gif)
 
 ### Step 6: Move this website to RustFS
 
-This website is a Hugo site published into a bucket and served straight out of it. It moved in four steps, with MinIO left untouched as the fallback:
-
-* The site manager that publishes the site gets its own RustFS access key, allowed only on the website's bucket, and visitors keep the same anonymous read-only access they had.
-* The bucket is copied with `rc mirror` and checked three ways: `rc du` shows 1,044 objects and 363.93 MiB on both sides, `rc diff -r` reports `1044 same, 0 different`, and a script that fetched every object anonymously from both stores found identical bytes and content types for all 1,044.
-* At the gateway, the website's route moves its backend to RustFS, `pradeepr.cloud` now redirects to `rustfs.pradeepr.cloud`, and `minio.pradeepr.cloud` keeps working for existing links, served from RustFS as well. Envoy's access log confirmed that every request after the switch was answered by RustFS.
-* The site manager now publishes with `rc mirror` too, through a new deploy type in its code, tested with a dry-run publish and a test upload of every kind of file the site contains.
-
-The way back is one line: the route's backend returns to MinIO, whose copy of the site is still there. Every policy, route, command and script is in [website-migration/README.md](https://github.com/Pradeep39/hugo_personalsite/blob/main/private-cloud/part-7/website-migration/README.md).
+This website is a Hugo site served straight out of a bucket. Its bucket was copied to RustFS with `rc mirror` and verified object by object against MinIO, the site manager got its own key limited to that bucket and now publishes with `rc mirror` too, and the website's route at the gateway now points to RustFS. MinIO's copy stays untouched, so the way back is one line in that route. The details are in [website-migration/README.md](https://github.com/Pradeep39/hugo_personalsite/blob/main/private-cloud/part-7/website-migration/README.md).
 
 ### Step 7: An Iceberg catalog, built in
 
-An Iceberg table needs a catalog that records which metadata file is its current version. RustFS has one built in: its table catalog is in preview, but it is fully functional and speaks the standard [Iceberg REST catalog spec](https://iceberg.apache.org/rest-catalog-spec/) at `/iceberg/v1`, so there is no Polaris, Nessie or Hive metastore to run beside it. A bucket becomes a warehouse with one command, and the lakehouse gets its own key, limited to two buckets ([`catalog/`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/catalog)):
+An Iceberg table needs a catalog that records which metadata file is its current version. RustFS has one built in: its table catalog is in preview, but it is fully functional and speaks the standard [Iceberg REST catalog spec](https://iceberg.apache.org/rest-catalog-spec/) at `/iceberg/v1`, so there is no Polaris, Nessie or Hive metastore to run beside it. The `v1` in that path, also shown on the console's Iceberg REST Catalog page, is the version of the REST protocol, not of the tables: the tables themselves are Iceberg format version 2, the default for new tables since Iceberg 1.4. A bucket becomes a warehouse with one command, and the lakehouse gets its own key, limited to two buckets ([`catalog/`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/catalog)):
 
 ```
 $ rc admin table warehouse enable rustfs/lakehouse
@@ -183,7 +171,7 @@ The job uses Spark Dynamic Allocation: it starts with one executor and asks for 
 The same RustFS will also be the private cloud's AI store, for the two kinds of data that machine learning moves around:
 
 * **Open model weights.** Models downloaded once from Hugging Face, such as Llama, Qwen or Mistral checkpoints in safetensors format, stored in a `models` bucket and versioned by name and revision, so the notebooks and the RTX 4090 node load them from the LAN instead of the internet.
-* **Training and inference data.** Raw files as objects (images, audio, text corpora) and curated features as Iceberg tables in the same catalog, read in the notebooks with PyIceberg or DuckDB, with snapshots that pin exactly which version of a dataset a model was trained on.
+* **Training and inference data.** Raw files as objects (images, audio, text corpora) and curated features as Iceberg tables in the same catalog, read in the notebooks with PyIceberg, with snapshots that pin exactly which version of a dataset a model was trained on.
 
 Each JupyterHub user from Part 5 will get a key limited to their own prefix plus read-only access to the shared models and datasets, so a notebook can fine-tune or serve a model on the GPU node without credentials that reach the rest of the store.
 
