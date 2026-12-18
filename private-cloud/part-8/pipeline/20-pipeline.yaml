@@ -61,6 +61,7 @@ spec:
     spark.storage.decommission.shuffleBlocks.enabled: 'true'
     spark.storage.decommission.rddBlocks.enabled: 'true'
     spark.datahub.coalesce_jobs: 'false'
+    spark.datahub.metadata.dataset.materialize: 'true'
   volumes:
   - name: jobs
     configMap:
@@ -168,6 +169,7 @@ spec:
       spark.storage.decommission.shuffleBlocks.enabled: 'true'
       spark.storage.decommission.rddBlocks.enabled: 'true'
       spark.datahub.coalesce_jobs: 'false'
+      spark.datahub.metadata.dataset.materialize: 'true'
     volumes:
     - name: jobs
       configMap:
