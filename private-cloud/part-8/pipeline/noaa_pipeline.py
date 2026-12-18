@@ -34,6 +34,9 @@ YEAR = int(VERSION.split("-")[-1][:4])           # 3.35-upd-2026121518 -> 2026
 
 
 def ensure(table, columns, partitioning):
+    # Only create what is missing: even a no-op CREATE ... IF NOT EXISTS shows up in DataHub as a job writing the table.
+    if spark.catalog.tableExists(f"lake.{table}"):
+        return
     ns = table.rsplit(".", 1)[0]
     spark.sql(f"CREATE NAMESPACE IF NOT EXISTS lake.{ns}")
     spark.sql(f"""CREATE TABLE IF NOT EXISTS lake.{table} ({columns}) USING iceberg PARTITIONED BY ({partitioning})
@@ -41,7 +44,10 @@ def ensure(table, columns, partitioning):
 
 
 def is_empty(table):
-    return spark.table(f"lake.{table}.snapshots").isEmpty()
+    # Iceberg exposes the current snapshot as a table property. Reading the table's .snapshots metadata table
+    # instead would show up in DataHub as a separate input dataset.
+    props = {r.key: r.value for r in spark.sql(f"SHOW TBLPROPERTIES lake.{table}").collect()}
+    return props.get("current-snapshot-id", "none") in ("none", "", "-1")
 
 
 def replace_all(df, table):
