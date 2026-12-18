@@ -1,0 +1,201 @@
+# The daily run, 12:30 UTC (NOAA stamps its daily update around 11:00 UTC): one CronJob, two steps.
+#   1. init container: the incremental raw ingest (ingest.sh, current year only) into s3://noaa-raw
+#   2. launcher: creates the pipeline SparkApplication (ConfigMap noaa-daily-app), waits for it, keeps the last 3 runs
+# Why not a ScheduledSparkApplication: spark-operator 2.6.1 copies only the labels onto the apps it creates, not the
+# annotations, so the daily apps would lose kueue.x-k8s.io/elastic-job and partial-preemption (createSparkApplication
+# in internal/controller/scheduledsparkapplication/controller.go). The launcher creates the app with them intact.
+# The pipeline only starts after a successful ingest (an init-container failure fails the Job).
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: noaa-daily, namespace: lakehouse}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: noaa-daily, namespace: lakehouse}
+rules:
+- apiGroups: [sparkoperator.k8s.io]
+  resources: [sparkapplications]
+  verbs: [create, get, list, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: noaa-daily, namespace: lakehouse}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: noaa-daily}
+subjects: [{kind: ServiceAccount, name: noaa-daily, namespace: lakehouse}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: noaa-daily-app, namespace: lakehouse}
+data:
+  app.yaml: |
+    apiVersion: sparkoperator.k8s.io/v1beta2
+    kind: SparkApplication
+    metadata:
+      generateName: noaa-pipeline-daily-
+      namespace: lakehouse
+      labels:
+        kueue.x-k8s.io/queue-name: spark
+        kueue.x-k8s.io/priority-class: batch
+        lakehouse/run: noaa-daily
+      annotations:
+        kueue.x-k8s.io/elastic-job: 'true'
+        kueue.x-k8s.io/partial-preemption: 'true'
+    spec:
+      type: Python
+      mode: cluster
+      pythonVersion: '3'
+      sparkVersion: 4.1.4
+      image: spark:4.1.4-scala2.13-java21-python3-ubuntu
+      imagePullPolicy: IfNotPresent
+      mainApplicationFile: local:///opt/jobs/noaa_pipeline.py
+      restartPolicy:
+        type: Never
+      sparkConf:
+        spark.jars.packages: org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0,org.apache.iceberg:iceberg-aws-bundle:1.12.0,org.apache.hadoop:hadoop-aws:3.4.2,software.amazon.awssdk:s3-transfer-manager:2.54.17,software.amazon.awssdk:apache-client:2.54.17,io.acryl:acryl-spark-lineage_2.13:1.9.0.5
+        spark.jars.excludes: software.amazon.awssdk:bundle
+        spark.jars.ivy: /tmp/ivy
+        spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+        spark.sql.catalog.lake: org.apache.iceberg.spark.SparkCatalog
+        spark.sql.catalog.lake.type: rest
+        spark.sql.catalog.lake.uri: http://rustfs-svc.rustfs.svc:9000/iceberg
+        spark.sql.catalog.lake.warehouse: lakehouse
+        spark.sql.catalog.lake.prefix: lakehouse
+        spark.sql.catalog.lake.rest.sigv4-enabled: 'true'
+        spark.sql.catalog.lake.rest.signing-name: s3
+        spark.sql.catalog.lake.rest.signing-region: us-east-1
+        spark.sql.catalog.lake.io-impl: org.apache.iceberg.aws.s3.S3FileIO
+        spark.sql.catalog.lake.s3.endpoint: http://rustfs-svc.rustfs.svc:9000
+        spark.sql.catalog.lake.s3.path-style-access: 'true'
+        spark.sql.defaultCatalog: lake
+        spark.hadoop.fs.s3a.endpoint: http://rustfs-svc.rustfs.svc:9000
+        spark.hadoop.fs.s3a.endpoint.region: us-east-1
+        spark.hadoop.fs.s3a.path.style.access: 'true'
+        spark.hadoop.fs.s3a.connection.ssl.enabled: 'false'
+        spark.hadoop.fs.s3a.aws.credentials.provider: software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider
+        spark.sql.shuffle.partitions: '48'
+        spark.extraListeners: datahub.spark.DatahubSparkListener
+        spark.datahub.rest.server: http://datahub-datahub-gms.datahub.svc:8080
+        spark.datahub.metadata.dataset.env: PROD
+        spark.datahub.metadata.dataset.hivePlatformAlias: iceberg
+        spark.dynamicAllocation.shuffleTracking.enabled: 'true'
+        spark.dynamicAllocation.executorIdleTimeout: 60s
+        spark.dynamicAllocation.schedulerBacklogTimeout: 5s
+        spark.decommission.enabled: 'true'
+        spark.storage.decommission.enabled: 'true'
+        spark.storage.decommission.shuffleBlocks.enabled: 'true'
+        spark.storage.decommission.rddBlocks.enabled: 'true'
+        spark.datahub.coalesce_jobs: 'false'
+        spark.datahub.metadata.dataset.materialize: 'true'
+      volumes:
+      - name: jobs
+        configMap:
+          name: noaa-pipeline
+      driver:
+        cores: 1
+        memory: 2g
+        serviceAccount: spark-operator-spark
+        envFrom:
+        - secretRef:
+            name: lakehouse-s3
+        env:
+        - name: AWS_REGION
+          value: us-east-1
+        - name: MODE
+          value: incremental
+        - name: DATAHUB_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: datahub-token
+              key: token
+        volumeMounts:
+        - name: jobs
+          mountPath: /opt/jobs
+      executor:
+        instances: 1
+        cores: 1
+        memory: 1600m
+        envFrom:
+        - secretRef:
+            name: lakehouse-s3
+        env:
+        - name: AWS_REGION
+          value: us-east-1
+        volumeMounts:
+        - name: jobs
+          mountPath: /opt/jobs
+        annotations:
+          kueue.x-k8s.io/podset-partial-preemption-min-retained-count: '1'
+        terminationGracePeriodSeconds: 120
+      dynamicAllocation:
+        enabled: true
+        initialExecutors: 1
+        minExecutors: 1
+        maxExecutors: 6
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: noaa-daily, namespace: lakehouse}
+spec:
+  schedule: "30 12 * * *"
+  timeZone: Etc/UTC
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 14400
+      ttlSecondsAfterFinished: 259200
+      template:
+        spec:
+          restartPolicy: Never
+          serviceAccountName: noaa-daily
+          nodeSelector: {kubernetes.io/arch: arm64}
+          initContainers:
+          - name: ingest
+            image: alpine:3.22
+            envFrom: [{secretRef: {name: lakehouse-s3}}]
+            env: [{name: MODE, value: incremental}]
+            resources: {requests: {cpu: 250m, memory: 256Mi}}
+            command: ["sh", "-euc"]
+            args:
+            - |
+              apk add -q curl
+              V=v0.1.38; T=rustfs-cli-linux-arm64-$V.tar.gz; cd /work
+              curl -sSLO https://github.com/rustfs/cli/releases/download/$V/$T
+              curl -sSLO https://github.com/rustfs/cli/releases/download/$V/$T.sha256
+              sha256sum -c $T.sha256 >/dev/null && tar xzf $T && install -m 755 "$(find . -name rc -type f | head -1)" /usr/local/bin/rc
+              sh /pipeline/ingest.sh
+            volumeMounts: [{name: work, mountPath: /work}, {name: pipeline, mountPath: /pipeline}]
+          containers:
+          - name: pipeline
+            image: alpine:3.22
+            resources: {requests: {cpu: 50m, memory: 64Mi}}
+            command: ["sh", "-euc"]
+            args:
+            - |
+              apk add -q curl
+              K=v1.36.7; cd /tmp
+              curl -sSLO https://dl.k8s.io/release/$K/bin/linux/arm64/kubectl
+              echo "$(curl -sSL https://dl.k8s.io/release/$K/bin/linux/arm64/kubectl.sha256)  kubectl" | sha256sum -c - >/dev/null
+              install -m 755 kubectl /usr/local/bin/kubectl
+              APP=$(kubectl create -f /app/app.yaml -o jsonpath='{.metadata.name}')
+              echo "created $APP"
+              while :; do
+                S=$(kubectl -n lakehouse get sparkapplication "$APP" -o jsonpath='{.status.applicationState.state}' || true)
+                case "$S" in
+                  COMPLETED) echo "$APP COMPLETED"; RC=0; break ;;
+                  FAILED|SUBMISSION_FAILED) echo "$APP $S"; RC=1; break ;;
+                esac
+                sleep 30
+              done
+              # keep the 3 newest daily apps (and their driver logs); older ones go
+              L=$(kubectl -n lakehouse get sparkapplication -l lakehouse/run=noaa-daily --sort-by=.metadata.creationTimestamp -o name)
+              N=$(echo "$L" | grep -c . || true)
+              [ "$N" -gt 3 ] && echo "$L" | head -n $((N - 3)) | xargs kubectl -n lakehouse delete || true
+              exit $RC
+            volumeMounts: [{name: app, mountPath: /app}]
+          volumes:
+          - {name: work, emptyDir: {sizeLimit: 1Gi}}
+          - {name: pipeline, configMap: {name: noaa-pipeline}}
+          - {name: app, configMap: {name: noaa-daily-app}}
