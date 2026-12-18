@@ -98,6 +98,9 @@ superset/create-db.sh superset
 helm repo add superset https://apache.github.io/superset
 superset/install-superset.sh                      # generates the secret key and admin password into a Secret
 # then, inside the Superset pod: the Trino database, the dataset, three charts and the dashboard
+# and the climate dashboards on the gold tables (US climate since 1895, Weather by location, On this day):
+{ printf 'PW = "%s"\n' "$(kubectl -n lakehouse get secret superset-app -o jsonpath='{.data.admin-password}' | base64 -d)"; \
+  cat superset/build-climate-dashboards.py; } | kubectl -n lakehouse exec -i deploy/superset -c superset -- python -
 ```
 
 Sign-in goes through Dex (client `superset`, Secret `lakehouse/superset-oidc`); the image needs `authlib` for that.
