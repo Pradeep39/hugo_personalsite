@@ -27,12 +27,18 @@ bootstrapScript: |
   #!/bin/bash
   uv pip install --quiet psycopg2-binary trino authlib || pip install --quiet psycopg2-binary trino authlib
   if [ ! -f ~/bootstrap ]; then echo "bootstrapped" > ~/bootstrap; fi
+extraEnv:
+  GUNICORN_TIMEOUT: "190"
 extraEnvRaw:
 - name: SUPERSET_OIDC_CLIENT_SECRET
   valueFrom: {secretKeyRef: {name: superset-oidc, key: client-secret}}
 configOverrides:
   proxy: |
     ENABLE_PROXY_FIX = True
+    # Trino holds each query until 8 workers are up (required_workers_count on the connection); from zero that
+    # takes about 45 s, so give chart and SQL Lab queries the same 3 minutes Trino waits.
+    SUPERSET_WEBSERVER_TIMEOUT = 180
+    SQLLAB_TIMEOUT = 180
     FEATURE_FLAGS = {"ENABLE_TEMPLATE_PROCESSING": True}
   sso: |
     # Sign in with GitHub through Dex (the same identity the gateway already checked). The REST API keeps its

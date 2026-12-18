@@ -8,6 +8,7 @@
           noaa_gold.station_monthly    station-month climate: means, extremes, hot/frost days, precipitation, snow,
                                        1991-2020 normals and the anomaly against them
           noaa_gold.state_annual       state-year: mean temperature anomaly, precipitation against normal, hot days
+          noaa_gold.daily_by_calendar_day  silver by station and calendar day, partitioned by month and day
 
 MODE=backfill    bronze from the full HCN archive (all years), then by_year for the current year, then silver + gold
 MODE=incremental bronze: replace the current year from NOAA's by_year file; silver: replace the current decade; gold
@@ -199,6 +200,16 @@ ensure("noaa_gold.state_annual", """state STRING, state_name STRING, year INT, s
        prcp_in DOUBLE, prcp_pct_of_normal DOUBLE, hot_days_per_station DOUBLE, year_start DATE""", "state")
 replace_all(state_annual.select(spark.table("lake.noaa_gold.state_annual").columns), "noaa_gold.state_annual")
 
-for t in [BRONZE, SILVER, "noaa_gold.dim_station", "noaa_gold.station_monthly", "noaa_gold.state_annual"]:
+# Daily weather by calendar day: silver with the station's name and state, partitioned by month and day, so an
+# "on this day" question (one date, every year) reads one partition instead of scanning all of silver.
+by_day = (daily.join(spark.table("lake.noaa_gold.dim_station").select("station_id", "name", "state"), "station_id")
+          .select("station_id", "name", "state", "obs_date", "year", "month", "day",
+                  "tmax_f", "tmin_f", "tavg_f", "prcp_in", "snow_in"))
+ensure("noaa_gold.daily_by_calendar_day", """station_id STRING, name STRING, state STRING, obs_date DATE, year INT, month INT,
+       day INT, tmax_f DOUBLE, tmin_f DOUBLE, tavg_f DOUBLE, prcp_in DOUBLE, snow_in DOUBLE""", "month, day")
+replace_all(by_day.select(spark.table("lake.noaa_gold.daily_by_calendar_day").columns), "noaa_gold.daily_by_calendar_day")
+
+for t in [BRONZE, SILVER, "noaa_gold.dim_station", "noaa_gold.station_monthly", "noaa_gold.state_annual",
+          "noaa_gold.daily_by_calendar_day"]:
     print(t, spark.table(f"lake.{t}").count())
 spark.stop()

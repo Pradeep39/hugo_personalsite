@@ -41,6 +41,8 @@ spec:
   rules:
   - backendRefs:
     - {name: superset, port: 8088}
+    timeouts:
+      request: 200s      # Envoy's default is 15 s; Superset waits up to 180 s for Trino's workers
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
@@ -96,6 +98,8 @@ spec:
   rules:
   - backendRefs:
     - {name: datahub-datahub-frontend, port: 9002}
+    timeouts:
+      request: 200s      # Envoy's default is 15 s; Superset waits up to 180 s for Trino's workers
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy

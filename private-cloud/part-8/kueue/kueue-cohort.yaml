@@ -1,8 +1,13 @@
 # Spark and Trino share one cohort, "lakehouse", over two flavors, and Kueue decides where each pod runs:
 #   pi-workers  the six arm64 Pis (the control-plane Pi is tainted)  -> Spark's own share
-#   hpomen45l   the amd64 GPU node, 32 CPUs / 64 GiB                 -> Trino's own share
+#   4090        the amd64 RTX 4090 node (hpomen45l), 32 CPUs / 64 GiB, used here for CPU and memory only                 -> Trino's own share
 # Spark may borrow Trino's idle GPU-node share; Trino reclaims it by preempting Spark (whole application) when it needs it.
 # Trino workers are "interactive" (1000), Spark applications "batch" (100).
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: Cohort                        # explicit, so tools like KueueViz list it (the queues' cohortName alone implies it)
+metadata: {name: lakehouse}
+spec: {}
+---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
 metadata: {name: pi-workers}
@@ -11,7 +16,7 @@ spec:
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor
-metadata: {name: hpomen45l}
+metadata: {name: "4090"}                     # the RTX 4090 machine (hpomen45l), used for its CPUs and memory, not its GPU
 spec:
   nodeLabels: {kubernetes.io/hostname: hpomen45l}
   tolerations:
@@ -42,18 +47,19 @@ spec:
     withinClusterQueue: LowerPriority
   resourceGroups:
   - coveredResources: [cpu, memory]
-    # Spark: the GPU node first, the Pis as the fallback. With Dynamic Allocation the executor pod set keeps the
-    # flavor it was first admitted with (Kueue v0.21 never splits a pod set across flavors), so executors that start
-    # on the GPU node grow there: up to Spark's 12 CPUs plus whatever of Trino's 4 is idle.
+    # Spark: the Pis first, the 4090 node as the fallback. A Dynamic Allocation job keeps the flavor it was admitted
+    # with (Kueue v0.21 never splits a pod set across flavors), so on the Pis it grows only within this share:
+    # the driver (1 CPU, 2.8 GiB) and 6 executors (1 CPU, 2.2 GiB each). A 7th fit the quota but no single Pi had the
+    # memory left for it (measured 2026-12-18), and Kueue's quota can't see per-node fragmentation.
     flavors:
-    - name: hpomen45l
+    - name: pi-workers
+      resources:
+      - {name: cpu, nominalQuota: "7"}
+      - {name: memory, nominalQuota: 16Gi}   # driver 2,867 Mi + 6 executors x 2,240 Mi = 16,307 Mi
+    - name: "4090"
       resources:
       - {name: cpu, nominalQuota: "12"}
       - {name: memory, nominalQuota: 32Gi}
-    - name: pi-workers
-      resources:
-      - {name: cpu, nominalQuota: "5"}
-      - {name: memory, nominalQuota: 12Gi}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ClusterQueue
@@ -68,11 +74,11 @@ spec:
     withinClusterQueue: LowerPriority
   resourceGroups:
   - coveredResources: [cpu, memory]
-    # Trino: the GPU node only. Trino spreads splits evenly and waits for the slowest worker, so one worker on a Pi
+    # Trino: the 4090 node only. Trino spreads splits evenly and waits for the slowest worker, so one worker on a Pi
     # made queries 5x slower (636 s with 3 GPU-node workers + 1 Pi worker vs 125 s with 1 GPU-node worker, 2026-12-16).
     # Spark keeps both flavors: its executors pull tasks, so a slow node only does less of the work.
     flavors:
-    - name: hpomen45l
+    - name: "4090"
       resources:
       - {name: cpu, nominalQuota: "4"}
       - {name: memory, nominalQuota: 20Gi}

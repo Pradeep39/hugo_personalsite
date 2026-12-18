@@ -1,7 +1,9 @@
 # The lakehouse pipeline: raw files in s3://noaa-raw -> bronze -> silver -> gold Iceberg tables (noaa_pipeline.py).
 # This one-time backfill reads the whole HCN archive; the ScheduledSparkApplication below then runs every day,
 # an hour after the ingest CronJob, and only rebuilds the current year (bronze) and decade (silver), plus gold.
-# Dynamic Allocation: 1 executor to start, up to 15 (the GPU node share of the lakehouse cohort, minus the driver).
+# Dynamic Allocation: 1 executor to start, up to 6: Spark's Pi share (7 CPUs, 16 GiB) holds the driver and 6
+# executors, and Dynamic Allocation doubles (1, 2, 4, then 6), each step admitted whole by Kueue. Full backfill on the
+# Pis: 29 min (2026-12-18).
 # Kueue admits every scale-up as a new workload slice (gate ElasticJobsViaWorkloadSlicesForSparkApplication).
 # Partial preemption (Kueue gate PartialPreemption): when Trino reclaims its share, Kueue evicts only the executors
 # it needs (youngest first, never the driver, never below 1), and Spark decommissions them, migrating their blocks.
@@ -106,7 +108,7 @@ spec:
     enabled: true
     initialExecutors: 1
     minExecutors: 1
-    maxExecutors: 15
+    maxExecutors: 6
 ---
 apiVersion: sparkoperator.k8s.io/v1beta2
 kind: ScheduledSparkApplication
@@ -214,4 +216,4 @@ spec:
       enabled: true
       initialExecutors: 1
       minExecutors: 1
-      maxExecutors: 15
+      maxExecutors: 6

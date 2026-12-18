@@ -1,0 +1,30 @@
+# Today's weather for every HCN station (today_weather.py from ConfigMap noaa-pipeline), every 4 hours at :07 (Open-Meteo free tier: about 7,300 location calls a day).
+# The warehouse first; Open-Meteo for stations NOAA hasn't published today's values for yet.
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: noaa-today-weather, namespace: lakehouse}
+spec:
+  schedule: "7 */4 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 7200
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: today
+            image: python:3.12-slim
+            envFrom: [{secretRef: {name: lakehouse-s3}}]
+            resources: {requests: {cpu: 100m, memory: 384Mi}, limits: {memory: 1Gi}}
+            command: ["sh", "-c"]
+            args:
+            - |
+              pip install -q --no-cache-dir 'pyiceberg[pyarrow]==0.10.0' boto3 requests 2>&1 | grep -v 'running pip as' || true
+              python /pipeline/today_weather.py
+            volumeMounts: [{name: pipeline, mountPath: /pipeline}]
+          volumes:
+          - {name: pipeline, configMap: {name: noaa-pipeline}}

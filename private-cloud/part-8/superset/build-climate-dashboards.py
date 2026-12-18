@@ -67,14 +67,28 @@ WHERE a.year >= 1895""", "year_start")
 
 
 DAY = dataset("daily_weather_on_this_day", """
-SELECT d.station_id, s.state, s.state || ' - ' || s.name AS station_label, d.obs_date, d.year, d.month, d.day,
+SELECT d.station_id, d.state, d.state || ' - ' || d.name AS station_label, d.obs_date, d.year, d.month, d.day,
        format('%02d-%02d (%s %d)', d.month, d.day, date_format(d.obs_date, '%b'), d.day) AS calendar_day,
        d.tmax_f, d.tmin_f, d.tavg_f, d.prcp_in, d.snow_in
-FROM lake.noaa_silver.daily_weather d
-JOIN lake.noaa_gold.dim_station s ON d.station_id = s.station_id
-{% if not filter_values('calendar_day') %}
-WHERE d.month = month(current_date) AND d.day = day_of_month(current_date)   -- no day picked: today
+FROM lake.noaa_gold.daily_by_calendar_day d      -- partitioned by month and day: one date reads one partition
+{% if filter_values('calendar_day') %}
+WHERE (d.month, d.day) IN ({% for v in filter_values('calendar_day') %}({{ v[0:2] | int }}, {{ v[3:5] | int }}){% if not loop.last %}, {% endif %}{% endfor %})
+{% else %}
+WHERE d.month = month(CAST(current_timestamp AT TIME ZONE 'America/Chicago' AS date))   -- no day picked: today, Central time
+  AND d.day = day_of_month(CAST(current_timestamp AT TIME ZONE 'America/Chicago' AS date))
 {% endif %}""", "obs_date")
+
+
+CAL = dataset("calendar_days", """
+SELECT format('%02d-%02d (%s %d)', month(d), day_of_month(d), date_format(d, '%b'), day_of_month(d)) AS calendar_day,
+       month(d) AS month, day_of_month(d) AS day, d AS date_2024
+FROM UNNEST(sequence(DATE '2024-01-01', DATE '2024-12-31', INTERVAL '1' DAY)) AS t(d)   -- a leap year: all 366 days""", "date_2024")
+
+
+TOD = dataset("today_weather", """
+SELECT station_id, state, station_label, obs_date, as_of, temp_now_f, today_high_f, today_low_f, precip_today_in, source,
+       fetched_at
+FROM lake.noaa_gold.today_weather      -- no calendar_day column: picking another date leaves "right now" on today""", "obs_date")
 
 
 def m(expr, label):
@@ -163,6 +177,20 @@ loc = {
         "x_axis": "month", "groupby": "decade", "metric": m("AVG(tavg_f)", "°F"), "adhoc_filters": [f("temp_days >= 25")],
         "linear_color_scheme": "red_yellow_blue", "show_legend": True, "show_values": True, "normalize_across": "heatmap",
         "y_axis_format": ".0f", "sort_x_axis": "alpha_asc", "sort_y_axis": "alpha_desc"}),
+}
+
+
+today = {
+    "now": chart("Right now: temperature (°F)", "big_number_total", TOD, {
+        "metric": m("MAX(temp_now_f)", "°F"), "subheader": "current temperature at the station", "y_axis_format": ".1f"}),
+    "hi": chart("Right now: today's high (°F)", "big_number_total", TOD, {
+        "metric": m("MAX(today_high_f)", "°F"), "subheader": "today's high, so far or forecast", "y_axis_format": ".1f"}),
+    "lo": chart("Right now: today's low (°F)", "big_number_total", TOD, {
+        "metric": m("MIN(today_low_f)", "°F"), "subheader": "today's low, so far or forecast", "y_axis_format": ".1f"}),
+    "p": chart("Right now: precipitation today (in)", "big_number_total", TOD, {
+        "metric": m("MAX(precip_today_in)", "in"), "subheader": "precipitation today", "y_axis_format": ".2f"}),
+    "src": chart("Right now: source", "table", TOD, {
+        "query_mode": "raw", "all_columns": ["obs_date", "as_of", "source", "fetched_at"], "row_limit": 1, "include_search": False}),
 }
 
 
@@ -259,14 +287,16 @@ d2 = dashboard("Weather by location", "weather-by-location", [
                   parents=["NATIVE_FILTER-state"]),
 ])
 d3 = dashboard("On this day", "on-this-day", [
+    [(today["now"], 3, 28), (today["hi"], 3, 28), (today["lo"], 3, 28), (today["p"], 3, 28)],
+    [(today["src"], 12, 14)],
     [(day["hot"], 3, 30), (day["cold"], 3, 30), (day["wet"], 3, 30), (day["snow"], 3, 30)],
     [(day["top_hot"], 4, 55), (day["top_cold"], 4, 55), (day["top_wet"], 4, 55)],
     [(day["years"], 12, 55)],
 ], filters=[
-    native_filter("NATIVE_FILTER-day", "Day of the year (empty: today)", DAY, "calendar_day"),
+    native_filter("NATIVE_FILTER-day", "Day of the year (empty: today)", CAL, "calendar_day"),   # options from the calendar, applied to the charts by column name
     native_filter("NATIVE_FILTER-dstate", "State", DAY, "state", default="NY"),
     native_filter("NATIVE_FILTER-dstation", "Station", DAY, "station_label", default="NY - NY CITY CNTRL PARK",
                   parents=["NATIVE_FILTER-dstate"]),
 ])
-print(json.dumps({"datasets": {"location": LOC, "national": NAT, "day": DAY}, "dashboards": {"us-climate": d1, "weather-by-location": d2, "on-this-day": d3},
-                  "charts": len(nat) + len(loc) + len(day)}))
+print(json.dumps({"datasets": {"location": LOC, "national": NAT, "day": DAY, "calendar": CAL, "today": TOD}, "dashboards": {"us-climate": d1, "weather-by-location": d2, "on-this-day": d3},
+                  "charts": len(nat) + len(loc) + len(day) + len(today)}))

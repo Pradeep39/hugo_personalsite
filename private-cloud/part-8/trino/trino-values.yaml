@@ -6,7 +6,7 @@ server:
     pollingInterval: 10
     cooldownPeriod: 300      # back to zero workers 5 minutes after the last query
     minReplicaCount: 0
-    maxReplicaCount: 4
+    maxReplicaCount: 8          # Superset asks for 8 workers per query (required_workers_count); Kueue's trino queue fits exactly 8
     triggers:
     # a query that finds no worker waits (query-manager.required-workers=1, up to 5 min) and raises RequiredWorkers
     - type: metrics-api
