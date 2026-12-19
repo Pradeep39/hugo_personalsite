@@ -1,0 +1,17 @@
+# The https-dashboards listener, added to the public Gateway (gateway/public) alongside the others:
+  - name: https-dashboards      # public read-only Superset dashboard (51-public-dashboards.yaml), no sign-in
+    port: 443
+    protocol: HTTPS
+    hostname: dashboards.pradeepr.cloud
+    tls:
+      mode: Terminate
+      certificateRefs:
+      - kind: Secret
+        name: dashboards-tls
+        namespace: lakehouse
+    allowedRoutes:
+      namespaces:
+        from: Selector
+        selector:
+          matchLabels:
+            kubernetes.io/metadata.name: lakehouse

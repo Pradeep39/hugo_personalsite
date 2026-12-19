@@ -1,0 +1,100 @@
+# dashboards.pradeepr.cloud: the "Today in weather history" Superset dashboard, public and read-only (2026-12-18).
+# Needs the CNAME dashboards.pradeepr.cloud -> pradeepr.cloud and the https-dashboards listener in 20-gateway.yaml.
+#
+# Two locks, either one enough on its own:
+#  1. the gateway: only the paths the dashboard uses reach Superset; everything else (SQL Lab, Explore, the other
+#     dashboards, the admin pages, the login page) has no route here and gets a 404 from Envoy;
+#  2. Superset: anonymous visitors are the role "Public" (lakehouse/superset/public-role.py), which can read this
+#     dashboard and its four datasets and nothing else, and ALLOW_ADHOC_SUBQUERY is off.
+# The chart-data requests, the only ones that reach Trino, are rate limited. superset.pradeepr.cloud keeps the
+# GitHub sign-in (50-lakehouse-uis.yaml).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: dashboards, namespace: lakehouse}
+spec:
+  secretName: dashboards-tls
+  dnsNames: [dashboards.pradeepr.cloud]
+  privateKey: {algorithm: ECDSA, size: 256}
+  issuerRef: {name: letsencrypt-prod, kind: Issuer}     # the lakehouse Issuer from 50-lakehouse-uis.yaml
+---
+# The bare hostname: a tiny page that opens the dashboard in standalone mode (no Superset menus). A redirect can't
+# add the ?standalone query string, so Envoy answers it directly.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata: {name: dashboards-home, namespace: lakehouse}
+spec:
+  directResponse:
+    statusCode: 200
+    contentType: text/html; charset=utf-8
+    body:
+      type: Inline
+      inline: |
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Today in weather history</title>
+        <meta http-equiv="refresh" content="0; url=/superset/dashboard/today/?standalone=1">
+        <script>location.replace("/superset/dashboard/today/?standalone=1")</script></head>
+        <body><a href="/superset/dashboard/today/?standalone=1">Today in weather history</a></body></html>
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: public-dashboards, namespace: lakehouse}
+spec:
+  parentRefs:
+  - {name: public, namespace: gateway, sectionName: https-dashboards}
+  hostnames: ["dashboards.pradeepr.cloud"]
+  rules:
+  - matches:
+    - path: {type: Exact, value: /}
+    filters:
+    - type: ExtensionRef
+      extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: dashboards-home}
+  # the page, its assets and the read-only APIs it calls
+  - matches:
+    - {method: GET, path: {type: PathPrefix, value: /superset/dashboard/today}}
+    - {method: GET, path: {type: PathPrefix, value: /superset/dashboard/4}}
+    - {method: GET, path: {type: PathPrefix, value: /static}}
+    - {method: GET, path: {type: PathPrefix, value: /language_pack}}
+    - {method: GET, path: {type: PathPrefix, value: /api/v1/dashboard/today}}
+    - {method: GET, path: {type: PathPrefix, value: /api/v1/dashboard/4}}
+    - {method: GET, path: {type: PathPrefix, value: /api/v1/security/csrf_token}}
+    - {method: GET, path: {type: PathPrefix, value: /api/v1/me}}
+    - {method: GET, path: {type: PathPrefix, value: /api/v1/time_range}}
+    - {method: GET, path: {type: PathPrefix, value: /api/v1/available_domains}}
+    # the visitor's State and Station choice, kept by Superset as the dashboard's filter state
+    - {method: POST, path: {type: PathPrefix, value: /api/v1/dashboard/4/filter_state}}
+    - {method: PUT, path: {type: PathPrefix, value: /api/v1/dashboard/4/filter_state}}
+    backendRefs:
+    - {name: superset, port: 8088}
+    timeouts:
+      request: 60s
+---
+# The chart data, the requests that reach Trino: their own route, so the rate limit below applies to them alone.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: public-dashboards-data, namespace: lakehouse}
+spec:
+  parentRefs:
+  - {name: public, namespace: gateway, sectionName: https-dashboards}
+  hostnames: ["dashboards.pradeepr.cloud"]
+  rules:
+  - matches:
+    - {method: POST, path: {type: PathPrefix, value: /api/v1/chart/data}}
+    - {method: POST, path: {type: PathPrefix, value: /superset/explore_json}}    # legacy charts: the state map
+    - {method: GET, path: {type: PathPrefix, value: /superset/explore_json}}
+    backendRefs:
+    - {name: superset, port: 8088}
+    timeouts:
+      request: 200s      # Superset waits up to 180 s for Trino's workers at night
+---
+# A page load makes about 16 chart-data requests (one per chart and filter), mostly answered from Superset's cache.
+# 600 a minute per Envoy replica is room for a few dozen visitors a minute; beyond that, 429 until the next minute.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata: {name: public-dashboards-data, namespace: lakehouse}
+spec:
+  targetRefs:
+  - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: public-dashboards-data}
+  rateLimit:
+    type: Local
+    local:
+      rules:
+      - limit: {requests: 600, unit: Minute}

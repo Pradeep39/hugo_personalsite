@@ -39,7 +39,9 @@ configOverrides:
     # takes about 45 s, so give chart and SQL Lab queries the same 3 minutes Trino waits.
     SUPERSET_WEBSERVER_TIMEOUT = 180
     SQLLAB_TIMEOUT = 180
-    FEATURE_FLAGS = {"ENABLE_TEMPLATE_PROCESSING": True}
+    # ALLOW_ADHOC_SUBQUERY stays off (Superset's default, set here on purpose): the public dashboard's chart API must
+    # not accept subqueries in ad hoc SQL, so an anonymous visitor can only shape queries on the datasets it can see.
+    FEATURE_FLAGS = {"ENABLE_TEMPLATE_PROCESSING": True, "ALLOW_ADHOC_SUBQUERY": False}
   sso: |
     # Sign in with GitHub through Dex (the same identity the gateway already checked). The REST API keeps its
     # password login for the admin account, which DataHub's Superset ingestion uses.
@@ -71,6 +73,12 @@ configOverrides:
                     "last_name": "", "role_keys": ["superset-admins"] if login in SUPERSET_ADMINS else []}
 
     CUSTOM_SECURITY_MANAGER = DexSecurityManager
+
+    # Anonymous visitors (only dashboards.pradeepr.cloud lets them in; superset.pradeepr.cloud stays behind the
+    # GitHub sign-in at the gateway) get the role "Public", which public-role.py limits to reading the Today
+    # dashboard and its datasets. No PUBLIC_ROLE_LIKE: the role is built explicitly, not copied from Gamma.
+    AUTH_ROLE_PUBLIC = "Public"
+    PUBLIC_ROLE_LIKE = None
 supersetNode:
   resources:
     requests: {cpu: 200m, memory: 768Mi}
