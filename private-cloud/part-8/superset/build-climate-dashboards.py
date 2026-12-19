@@ -95,9 +95,6 @@ WHERE a.year >= 1895""", "year_start")
 
 TODAY = "CAST(current_timestamp AT TIME ZONE 'America/Chicago' AS date)"      # Central time, like the dashboards' readers
 HOUR = 1800   # the "today" datasets change every day and today_weather every 4 hours: cache them for 30 minutes only
-HIST = f"""lake.noaa_gold.daily_by_calendar_day h       -- partitioned by month and day: today's date reads one partition
-WHERE h.month = month({TODAY}) AND h.day = day_of_month({TODAY})"""
-
 # One row per station: today's live reading next to the history of this date (earlier years only). Ties for a record
 # go to the most recent year.
 # A click on the station map cross-filters the station charts with a small longitude/latitude box around the click
@@ -123,37 +120,27 @@ BANDS = [   # today's high vs normal, for the map's colours (label_colors in the
 
 
 def tvs_sql(station_default=False):
+    """Today against history per station, from noaa_gold.today_vs_history (1,218 rows, precomputed by the today job
+    every 4 hours from the calendar-day partition), plus the dashboard's derived columns."""
     return f"""
-SELECT x.*, today_high_f - normal_high_f AS high_vs_normal_f, today_low_f - normal_low_f AS low_vs_normal_f,
+SELECT v.*, 'US-' || v.state AS iso,
+       today_high_f - normal_high_f AS high_vs_normal_f, today_low_f - normal_low_f AS low_vs_normal_f,
        record_high_f - today_high_f AS below_record_high_f, today_low_f - record_low_f AS above_record_low_f,
        CASE WHEN today_high_f - normal_high_f >= 10 THEN '{BANDS[0][0]}' WHEN today_high_f - normal_high_f >= 5 THEN '{BANDS[1][0]}'
             WHEN today_high_f - normal_high_f > -5 THEN '{BANDS[2][0]}' WHEN today_high_f - normal_high_f > -10 THEN '{BANDS[3][0]}'
             ELSE '{BANDS[4][0]}' END AS vs_normal_band,
        format('%.1f °F', today_high_f) AS tip_high, format('%+.1f °F', today_high_f - normal_high_f) AS tip_vs_normal,
-       format('%.1f °F (%d)', record_high_f, record_high_year) AS tip_record
-FROM (
-  SELECT t.station_id, t.state, 'US-' || t.state AS iso, t.station_label, s.longitude, s.latitude, s.name AS station_name,
-         s.state_name, t.temp_now_f, t.today_high_f, t.today_low_f,
-         t.precip_today_in, t.source, t.as_of,
-         avg(h.tmax_f) FILTER (WHERE h.year BETWEEN 1991 AND 2020) AS normal_high_f,
-         avg(h.tmin_f) FILTER (WHERE h.year BETWEEN 1991 AND 2020) AS normal_low_f,
-         max(h.tmax_f) AS record_high_f, max_by(h.year, h.tmax_f * 10000 + h.year) AS record_high_year,
-         min(h.tmax_f) AS coldest_high_f, min_by(h.year, h.tmax_f * 10000 - h.year) AS coldest_high_year,
-         max(h.tmin_f) AS warmest_low_f, max_by(h.year, h.tmin_f * 10000 + h.year) AS warmest_low_year,
-         min(h.tmin_f) AS record_low_f, min_by(h.year, h.tmin_f * 10000 - h.year) AS record_low_year,
-         max(h.prcp_in) AS record_precip_in, max_by(h.year, h.prcp_in * 10000 + h.year) AS record_precip_year,
-         max(h.snow_in) AS record_snow_in, max_by(h.year, h.snow_in * 10000 + h.year) AS record_snow_year,
-         min(h.year) AS first_year, count(h.tmax_f) AS years_of_highs,
-         100.0 * count_if(h.tmax_f < t.today_high_f) / nullif(count(h.tmax_f), 0) AS high_beats_pct,
-         max(h.year) FILTER (WHERE h.tmax_f >= t.today_high_f) AS last_year_this_warm,
-         max(h.year) FILTER (WHERE h.tmin_f <= t.today_low_f) AS last_year_this_cold
-  FROM lake.noaa_gold.today_weather t
-  JOIN lake.noaa_gold.dim_station s ON s.station_id = t.station_id
-  JOIN {HIST.replace("WHERE", "ON h.station_id = t.station_id AND")} AND h.year < year({TODAY})
-  {"WHERE true " + picked_station("t.station_id") if station_default else ""}
-  GROUP BY t.station_id, t.state, t.station_label, s.longitude, s.latitude, s.name, s.state_name, t.temp_now_f,
-           t.today_high_f, t.today_low_f, t.precip_today_in, t.source, t.as_of
-) x"""
+       format('%.1f °F (%d)', record_high_f, record_high_year) AS tip_record,
+       -- ready-to-show text for the station card (one query for the whole card)
+       format('%.0f°', temp_now_f) AS c_now, format('%.0f°', today_high_f) AS c_high, format('%.0f°', today_low_f) AS c_low,
+       format('%+.1f °F', today_high_f - normal_high_f) AS c_vs_normal,
+       CASE WHEN today_high_f - normal_high_f >= 0 THEN 'warm' ELSE 'cold' END AS c_vs_class,
+       format('%.0f °F', normal_high_f) AS c_normal_high, format('%.0f%%', high_beats_pct) AS c_beats,
+       coalesce(CAST(last_year_this_warm AS varchar), 'never: a record') AS c_last_warm,
+       format('%.2f in', precip_today_in) AS c_precip, date_format(obs_date, '%W, %M %e') AS c_date,
+       format('%d years since %d', years_of_highs, first_year) AS c_history
+FROM lake.noaa_gold.today_vs_history v
+{"WHERE true " + picked_station("v.station_id") if station_default else ""}"""
 
 
 TVS = dataset("today_vs_history", tvs_sql(), cache_timeout=HOUR)                      # every station: map, US panels
@@ -172,13 +159,30 @@ CROSS JOIN UNNEST(ARRAY[
   ROW(6, 'Snowiest', record_snow_in, 'in', record_snow_year, CAST(NULL AS double))
 ]) AS r(ord, record, value, unit, year, today)""", cache_timeout=HOUR)
 
+# The station card as rows (label, value), for a plain table: one query for the whole card. (A Handlebars card
+# can't run here: Superset's CSP has no 'unsafe-eval', which Handlebars templates need, and the site is public.)
+CARD = dataset("today_station_card", f"""
+SELECT v.station_id, v.longitude, v.latitude, r.ord, r.label, r.value
+FROM ({tvs_sql(station_default=True)}) v
+CROSS JOIN UNNEST(ARRAY[
+  ROW(1, 'Station', v.station_name || ', ' || v.state_name),
+  ROW(2, 'Temperature now', format('%.1f °F', v.temp_now_f)),
+  ROW(3, 'Today''s high and low', format('%.0f °F and %.0f °F', v.today_high_f, v.today_low_f)),
+  ROW(4, 'High vs normal for the date', format('%+.1f °F (normal %.0f °F)', v.high_vs_normal_f, v.normal_high_f)),
+  ROW(5, 'Past years beaten', format('%.0f%% of %d years', v.high_beats_pct, v.years_of_highs)),
+  ROW(6, 'Last year this warm', coalesce(CAST(v.last_year_this_warm AS varchar), 'never: a record today')),
+  ROW(7, 'Record high for the date', format('%.1f °F in %d', v.record_high_f, v.record_high_year)),
+  ROW(8, 'Precipitation today', format('%.2f in', v.precip_today_in)),
+  ROW(9, 'Records since', CAST(v.first_year AS varchar))
+]) AS r(ord, label, value)""", cache_timeout=HOUR)
+
+
 # Every year of this date at each station, with today's high alongside for the year-by-year chart.
 YRS = dataset("today_date_by_year", f"""
-SELECT h.station_id, h.state, h.state || ' - ' || h.name AS station_label, s.longitude, s.latitude, h.year,
-       h.year / 10 * 10 AS decade, h.tmax_f, h.tmin_f, h.prcp_in, h.snow_in, t.today_high_f, t.today_low_f
+SELECT h.station_id, v.state, v.station_label, v.longitude, v.latitude, h.year, h.year / 10 * 10 AS decade,
+       h.tmax_f, h.tmin_f, h.prcp_in, h.snow_in, v.today_high_f, v.today_low_f
 FROM lake.noaa_gold.daily_by_calendar_day h       -- partitioned by month and day: today's date reads one partition
-JOIN lake.noaa_gold.dim_station s ON s.station_id = h.station_id
-LEFT JOIN lake.noaa_gold.today_weather t ON t.station_id = h.station_id
+JOIN lake.noaa_gold.today_vs_history v ON v.station_id = h.station_id
 WHERE h.month = month({TODAY}) AND h.day = day_of_month({TODAY})
 {picked_station("h.station_id")}""", cache_timeout=HOUR)
 
@@ -290,33 +294,13 @@ BASE_MAP = "tile://https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 T_RAW = {"query_mode": "raw", "include_search": False, "show_cell_bars": False}   # no in-cell bars: years aren't amounts
 BIG = "big_number_total"
 station = {   # follow a click on the station map (Central Park until then)
-    "name": chart("Today: station", "handlebars", ATS, {
-        "query_mode": "raw", "all_columns": ["station_label", "station_name", "state_name", "first_year", "as_of"],
-        "row_limit": 1, "handlebarsTemplate": (
-            "{{#each data}}<div class='st'><span class='n'>{{station_name}}</span>, {{state_name}}"
-            "<span class='m'>records since {{first_year}} &middot; reading of {{as_of}} local time</span></div>{{/each}}"),
-        "styleTemplate": ".st{font-size:22px;font-weight:600;padding:4px 2px} .st .m{display:block;font-size:13px;"
-                         "font-weight:400;opacity:.7;margin-top:2px}"}),
-    "now": chart("Today: temperature now (°F)", BIG, ATS, {
-        "metric": m("MAX(temp_now_f)", "°F"), "subheader": "current temperature at the station", "y_axis_format": ".1f"}),
-    "high": chart("Today: high (°F)", BIG, ATS, {
-        "metric": m("MAX(today_high_f)", "°F"), "subheader": "today's high so far, or the forecast high", "y_axis_format": ".1f"}),
-    "vs_normal": chart("Today: high vs normal (°F)", BIG, ATS, {
-        "metric": m("AVG(high_vs_normal_f)", "°F"), "subheader": "vs the 1991-2020 average high for this date",
-        "y_axis_format": "+.1f"}),
-    "beats": chart("Today: beats past years (%)", BIG, ATS, {
-        "metric": m("AVG(high_beats_pct)", "%"), "subheader": "of past highs on this date are below today's",
-        "y_axis_format": ".0f"}),
-    "last_warm": chart("Today: last this warm", BIG, ATS, {
-        "metric": m("MAX(last_year_this_warm)", "year"), "subheader": "last year this date was at least as warm (none: a record)",
-        "y_axis_format": "d"}),
-    "precip": chart("Today: precipitation (in)", BIG, ATS, {
-        "metric": m("MAX(precip_today_in)", "in"), "subheader": "rain and melted snow today, so far or forecast",
-        "y_axis_format": ".2f"}),
+    "card": chart("Today: the station (click one on the map)", "table", CARD, {**T_RAW,
+        "all_columns": [col("label", " "), col("value", "  ")], "order_by_cols": [json.dumps(["ord", True])],
+        "row_limit": 20}),   # above the 9 rows, or Superset shows a "row limit reached" warning
     "records": chart("Today: the records for this date", "table", RECS, {**T_RAW,
         "all_columns": [col("record", "Record"), col("format('%.1f %s', value, unit)", "Value"), col("year", "Year"),
                         col("if(today IS NULL, '', format('%.1f %s', today, unit))", "Today")],
-        "order_by_cols": [json.dumps(["ord", True])], "row_limit": 6}),
+        "order_by_cols": [json.dumps(["ord", True])], "row_limit": 20}),
     "years": chart("Today: this date, year by year (°F)", "echarts_timeseries_line", YRS, {
         "x_axis": "year", "metrics": [m("MAX(tmax_f)", "high"), m("MIN(tmin_f)", "low"), m("MAX(today_high_f)", "today's high")],
         "markerEnabled": True, "markerSize": 3, "show_legend": True, "y_axis_format": ".0f", "x_axis_sort_asc": True,
@@ -374,6 +358,17 @@ def layout(rows):
         grid["children"].append(rid)
         pos[rid] = {"type": "ROW", "id": rid, "children": [], "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"}}
         for cid, w, h in row:
+            if cid == "COLUMN":        # a column of charts stacked in one grid cell: ("COLUMN", [(chart, height)], width)
+                col_id = f"COLUMN-{uuid.uuid4().hex[:8]}"
+                pos[rid]["children"].append(col_id)
+                pos[col_id] = {"type": "COLUMN", "id": col_id, "children": [], "parents": ["ROOT_ID", "GRID_ID", rid],
+                               "meta": {"width": h, "background": "BACKGROUND_TRANSPARENT"}}
+                for sub, sh in w:
+                    k = f"CHART-{uuid.uuid4().hex[:8]}"
+                    pos[col_id]["children"].append(k)
+                    pos[k] = {"type": "CHART", "id": k, "children": [], "parents": ["ROOT_ID", "GRID_ID", rid, col_id],
+                              "meta": {"chartId": sub, "width": h, "height": sh}}
+                continue
             if isinstance(cid, str):   # markdown text
                 k = f"MARKDOWN-{uuid.uuid4().hex[:8]}"
                 pos[rid]["children"].append(k)
@@ -413,7 +408,13 @@ def dashboard(title, slug, rows, filters=(), old_slug=None, colors=None, cross_f
                 "avg temperature": "#4E79A7", "avg snowfall": "#E06C9F", "precipitation": "#4E79A7", "snowfall": "#A0CBE8",
                 "anomaly": "#E15759", "anomaly (°F)": "#E15759", "hot days per station-year": "#F28E2B",
                 "today's high": "#EDC948", "avg high": "#F28E2B", **(colors or {})}}
-    all_ids = [cid for row in rows if not isinstance(row, str) for cid, _, _ in row if not isinstance(cid, str)]
+    def ids_of(row):
+        for cid, w, _ in row:
+            if cid == "COLUMN":
+                yield from (sub for sub, _ in w)
+            elif not isinstance(cid, str):
+                yield cid
+    all_ids = [c for row in rows if not isinstance(row, str) for c in ids_of(row)]
     if cross_filter_scope:
         meta["chart_configuration"] = {str(src): {"id": src, "crossFilters": {
             "scope": {"rootPath": ["ROOT_ID"], "excluded": [c for c in all_ids if c not in targets]},
@@ -426,10 +427,8 @@ def dashboard(title, slug, rows, filters=(), old_slug=None, colors=None, cross_f
         ok(S.put(f"{B}/dashboard/{did}", json=body))
     else:
         did = ok(S.post(f"{B}/dashboard/", json=body)).json()["id"]
-    for row in rows:
-        for cid, _, _ in ([] if isinstance(row, str) else row):
-            if not isinstance(cid, str):
-                ok(S.put(f"{B}/chart/{cid}", json={"dashboards": [did]}))
+    for cid in all_ids:
+        ok(S.put(f"{B}/chart/{cid}", json={"dashboards": [did]}))
     return did
 
 
@@ -465,11 +464,9 @@ d3 = dashboard("Today in weather history", "today", [
     [(NOTE, 12, 16)],
     "Today across the US",
     [(us["warmer"], 4, 26), (us["rec_hi"], 4, 26), (us["rec_lo"], 4, 26)],
-    [(us["map"], 12, 96)],
-    "Today at the station",
-    [(station["name"], 12, 12)],
-    [(station["now"], 2, 28), (station["high"], 2, 28), (station["vs_normal"], 2, 28), (station["beats"], 2, 28),
-     (station["last_warm"], 2, 28), (station["precip"], 2, 28)],
+    # the map, and the clicked station right beside it (results appear where you click)
+    [(us["map"], 8, 96), (station["card"], 4, 96)],
+    "Today at the station: its history for this date",
     [(station["records"], 4, 56), (station["years"], 8, 56)],
     [(station["decades"], 12, 42)],
     "Record watch",
@@ -477,7 +474,8 @@ d3 = dashboard("Today in weather history", "today", [
 ], old_slug="on-this-day", colors=dict(BANDS), cross_filter_scope={us["map"]: STATION})
 
 # the charts the redesigns replaced
-for name in ["Today: high vs normal by state (°F)","Right now: temperature (°F)", "Right now: today's high (°F)", "Right now: today's low (°F)",
+for name in ["Today: high vs normal by state (°F)", "Today: station", "Today: the station", "Today: temperature now (°F)", "Today: high (°F)",
+             "Today: high vs normal (°F)", "Today: beats past years (%)", "Today: last this warm", "Today: precipitation (in)","Right now: temperature (°F)", "Right now: today's high (°F)", "Right now: today's low (°F)",
              "Right now: precipitation today (in)", "Right now: source", "On this day: hottest high (°F)",
              "On this day: coldest low (°F)", "On this day: wettest (in)", "On this day: snowiest (in)",
              "On this day: the 10 hottest years", "On this day: the 10 coldest years", "On this day: the 10 wettest years",

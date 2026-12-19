@@ -116,3 +116,77 @@ tbl = lake.load_table(TABLE)
 (tbl.append if tbl.current_snapshot() is None else tbl.overwrite)(data)
 print(f"{TABLE}: {len(rows)} stations for {today} "
       f"({sum(1 for r in rows if r['source'].startswith('NOAA'))} from the warehouse, {len(live)} from Open-Meteo)")
+
+
+# 3. Today against history, one row per station: today's date in every earlier year (the calendar-day partition), so
+#    the dashboard's clicks read 1,218 precomputed rows instead of recomputing the history in Trino for every chart.
+HIST_TABLE = "noaa_gold.today_vs_history"
+past = lake.load_table("noaa_gold.daily_by_calendar_day").scan(
+    row_filter=And(EqualTo("month", today.month), EqualTo("day", today.day)),
+    selected_fields=("station_id", "year", "tmax_f", "tmin_f", "prcp_in", "snow_in")).to_arrow().to_pylist()
+by_station = {}
+for r in past:
+    if r["year"] < today.year:
+        by_station.setdefault(r["station_id"], []).append(r)
+meta = {s["station_id"]: s for s in lake.load_table("noaa_gold.dim_station").scan(
+    selected_fields=("station_id", "name", "state_name", "latitude", "longitude")).to_arrow().to_pylist()}
+
+
+def best(rs, key, top):
+    """(value, year) of the max (top) or min record; ties go to the most recent year."""
+    vals = [(r[key], r["year"]) for r in rs if r[key] is not None]
+    if not vals:
+        return None, None
+    v = (max if top else min)(x for x, _ in vals)
+    return v, max(y for x, y in vals if x == v)
+
+
+def avg(xs):
+    xs = [x for x in xs if x is not None]
+    return sum(xs) / len(xs) if xs else None
+
+
+out = []
+for row in rows:
+    sid, rs = row["station_id"], by_station.get(row["station_id"], [])
+    m, hi, lo = meta.get(sid, {}), row["today_high_f"], row["today_low_f"]
+    normals = [r for r in rs if 1991 <= r["year"] <= 2020]
+    highs = [r["tmax_f"] for r in rs if r["tmax_f"] is not None]
+    rh, rhy = best(rs, "tmax_f", True)
+    ch, chy = best(rs, "tmax_f", False)
+    wl, wly = best(rs, "tmin_f", True)
+    rl, rly = best(rs, "tmin_f", False)
+    rp, rpy = best(rs, "prcp_in", True)
+    rsn, rsy = best(rs, "snow_in", True)
+    out.append({
+        "station_id": sid, "state": row["state"], "station_label": row["station_label"], "station_name": m.get("name"),
+        "state_name": m.get("state_name"), "longitude": m.get("longitude"), "latitude": m.get("latitude"),
+        "obs_date": row["obs_date"], "as_of": row["as_of"], "source": row["source"], "temp_now_f": row["temp_now_f"],
+        "today_high_f": hi, "today_low_f": lo, "precip_today_in": row["precip_today_in"],
+        "normal_high_f": avg(r["tmax_f"] for r in normals), "normal_low_f": avg(r["tmin_f"] for r in normals),
+        "record_high_f": rh, "record_high_year": rhy, "coldest_high_f": ch, "coldest_high_year": chy,
+        "warmest_low_f": wl, "warmest_low_year": wly, "record_low_f": rl, "record_low_year": rly,
+        "record_precip_in": rp, "record_precip_year": rpy, "record_snow_in": rsn, "record_snow_year": rsy,
+        "first_year": min((r["year"] for r in rs), default=None), "years_of_highs": len(highs),
+        "high_beats_pct": (100.0 * sum(1 for h in highs if hi is not None and h < hi) / len(highs)) if highs and hi is not None else None,
+        "last_year_this_warm": max((r["year"] for r in rs if hi is not None and r["tmax_f"] is not None and r["tmax_f"] >= hi), default=None),
+        "last_year_this_cold": max((r["year"] for r in rs if lo is not None and r["tmin_f"] is not None and r["tmin_f"] <= lo), default=None),
+        "fetched_at": now})
+
+D, I, S_ = pa.float64(), pa.int32(), pa.string()
+hist_schema = pa.schema([
+    ("station_id", S_), ("state", S_), ("station_label", S_), ("station_name", S_), ("state_name", S_),
+    ("longitude", D), ("latitude", D), ("obs_date", pa.date32()), ("as_of", pa.timestamp("us")), ("source", S_),
+    ("temp_now_f", D), ("today_high_f", D), ("today_low_f", D), ("precip_today_in", D),
+    ("normal_high_f", D), ("normal_low_f", D), ("record_high_f", D), ("record_high_year", I),
+    ("coldest_high_f", D), ("coldest_high_year", I), ("warmest_low_f", D), ("warmest_low_year", I),
+    ("record_low_f", D), ("record_low_year", I), ("record_precip_in", D), ("record_precip_year", I),
+    ("record_snow_in", D), ("record_snow_year", I), ("first_year", I), ("years_of_highs", I),
+    ("high_beats_pct", D), ("last_year_this_warm", I), ("last_year_this_cold", I),
+    ("fetched_at", pa.timestamp("us", tz="UTC"))])
+hist = pa.Table.from_pylist(out, schema=hist_schema)
+if not lake.table_exists(HIST_TABLE):
+    lake.create_table(HIST_TABLE, schema=hist_schema)
+ht = lake.load_table(HIST_TABLE)
+(ht.append if ht.current_snapshot() is None else ht.overwrite)(hist)
+print(f"{HIST_TABLE}: {len(out)} stations, history of {today:%b %d} from {len(past)} rows")

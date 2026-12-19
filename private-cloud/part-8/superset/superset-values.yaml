@@ -14,15 +14,16 @@ cache:
   host: valkey.lakehouse.svc
   port: 6379
 affinity:
-  nodeAffinity:
-    # prefer the GPU node (amd64, 32 CPUs, 64 GiB) whenever it is up; the Pis are the fallback
+  podAffinity:
+    # next to its metadata PostgreSQL (and Valkey): every chart request makes dozens of small metadata queries, and
+    # from the GPU node (Wi-Fi) each round trip took ~64 ms, about 5 s of every chart (2026-12-18). On the same Pi
+    # it is well under a millisecond. Trino stays on the GPU node; Superset only waits for it.
     preferredDuringSchedulingIgnoredDuringExecution:
     - weight: 100
-      preference:
-        matchExpressions:
-        - {key: kubernetes.io/hostname, operator: In, values: [hpomen45l]}
-tolerations:
-- {key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}
+      podAffinityTerm:
+        topologyKey: kubernetes.io/hostname
+        labelSelector:
+          matchLabels: {app: postgres}
 bootstrapScript: |
   #!/bin/bash
   uv pip install --quiet psycopg2-binary trino authlib || pip install --quiet psycopg2-binary trino authlib
@@ -39,6 +40,10 @@ configOverrides:
     # takes about 45 s, so give chart and SQL Lab queries the same 3 minutes Trino waits.
     SUPERSET_WEBSERVER_TIMEOUT = 180
     SQLLAB_TIMEOUT = 180
+    # A chart request keeps its metadata-DB connection while it waits for Trino, and a dashboard load sends ~16 at
+    # once (a map click ~9 more): the default pool (5 + 10) ran out and answered 500 (2026-12-18). Size it to the
+    # web server's 20 threads (gunicorn, 1 process, gthread); Postgres allows 100 connections.
+    SQLALCHEMY_ENGINE_OPTIONS = {"pool_size": 20, "max_overflow": 10, "pool_timeout": 60, "pool_pre_ping": True}
     # ALLOW_ADHOC_SUBQUERY stays off (Superset's default, set here on purpose): the public dashboard's chart API must
     # not accept subqueries in ad hoc SQL, so an anonymous visitor can only shape queries on the datasets it can see.
     FEATURE_FLAGS = {"ENABLE_TEMPLATE_PROCESSING": True, "ALLOW_ADHOC_SUBQUERY": False}

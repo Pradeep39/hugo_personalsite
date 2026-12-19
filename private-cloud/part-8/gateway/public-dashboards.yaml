@@ -88,6 +88,7 @@ spec:
     - {method: GET, path: {type: PathPrefix, value: /api/v1/me}}
     - {method: GET, path: {type: PathPrefix, value: /api/v1/time_range}}
     - {method: GET, path: {type: PathPrefix, value: /api/v1/available_domains}}
+    - {method: GET, path: {type: PathPrefix, value: /api/v1/chart}}       # chart definitions (Public sees only this dashboard's)
     # the visitor's State and Station choice, kept by Superset as the dashboard's filter state
     - {method: POST, path: {type: PathPrefix, value: /api/v1/dashboard/4/filter_state}}
     - {method: PUT, path: {type: PathPrefix, value: /api/v1/dashboard/4/filter_state}}

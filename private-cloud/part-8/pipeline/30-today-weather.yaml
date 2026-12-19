@@ -1,10 +1,10 @@
-# Today's weather for every HCN station (today_weather.py from ConfigMap noaa-pipeline), every 4 hours at :07 (Open-Meteo free tier: about 7,300 location calls a day).
+# Today's weather for every HCN station and its history for the date (today_weather.py, ConfigMap noaa-pipeline), every 4 hours at :07 plus 06:07 UTC (Open-Meteo free tier: about 8,500 location calls a day).
 # The warehouse first; Open-Meteo for stations NOAA hasn't published today's values for yet.
 apiVersion: batch/v1
 kind: CronJob
 metadata: {name: noaa-today-weather, namespace: lakehouse}
 spec:
-  schedule: "7 */4 * * *"
+  schedule: "7 0,4,6,8,12,16,20 * * *"      # every 4 h, plus 06:07 UTC just after midnight Central (a new date)
   concurrencyPolicy: Forbid
   successfulJobsHistoryLimit: 2
   failedJobsHistoryLimit: 2
