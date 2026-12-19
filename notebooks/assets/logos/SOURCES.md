@@ -1,0 +1,11 @@
+Official project logos, fetched 2026-12-18 from each project's own repository (used as-is, only scaled):
+- superset.png      apache/superset          docs/static/img/superset-logo-icon-only.png
+- datahub.svg       datahub-project/datahub  datahub-web-react/public/assets/logos/datahublogo.svg
+- trino-alt.svg     trinodb/trino.io         assets/images/trino-logo/trino-ko_tiny-alt.svg
+- keda.png          cncf/artwork             projects/keda/icon/color/keda-icon-color.png
+- spark.svg         apache/spark-website     images/spark-logo-rev.svg
+- kueue.svg         kubernetes-sigs/kueue    site/static/images/logo.svg
+- rustfs.svg        rustfs/console           assets/logo-symbol.svg
+- iceberg-icon.png  apache/iceberg           site/docs/assets/images/iceberg-logo-icon.png
+- pi-board.png      the Part 5 hero's own Raspberry Pi 5 drawing (heroes/make_heroes.py Canvas.pi), transparent
+- gpu-card.png      the Part 5 hero's own RTX 4090 drawing (heroes/make_heroes.py Canvas.gpu), transparent

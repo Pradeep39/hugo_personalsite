@@ -1,0 +1,403 @@
+# %% [markdown]
+# # Private Cloud 8. Spark and Trino share one Kueue cohort
+# The animation in Part 8 (Analytics, BI and Governance with Trino, Superset and DataHub): Spark and Trino share one
+# Kueue cohort. Spark fills the Pis first and spills onto the 4090 machine; a Superset dashboard query makes KEDA scale
+# Trino's workers, and Kueue hands Trino its share back by partially preempting the youngest Spark executors (never
+# the driver). DataHub collects lineage and metadata from the rest of the stack.
+#
+# The notebook is modular: the building blocks, a scene class with the captions and the spotlight, the diagram (laid
+# out, not animated), then one cell per beat of the story; the last cell plays the beats in order. Run the cells top
+# to bottom, then the scene cell. Logos come from `assets/logos` (see SOURCES.md there).
+
+# %% [markdown]
+# ## Building blocks
+# Pacing, colours, and the small pieces every beat uses: a component box with its logo, a CPU slot, a pod, an arrow.
+
+# %% helper
+import os
+class PacedScene(Scene):
+    """Slower pacing for reading: every animation and every pause runs SLOW times longer, so the whole video is
+    the original played at 1/SLOW speed."""
+    SLOW = 4 / 3               # = the original videos played at 0.75x
+
+    def play(self, *anims, **kw):
+        from manim.animation.animation import prepare_animation
+        if "run_time" in kw:
+            kw["run_time"] *= self.SLOW
+        else:  # stretch each animation's own duration (Write, LaggedStart... pick theirs), never replace it
+            anims = [prepare_animation(a) for a in anims]
+            for a in anims:
+                a.run_time *= self.SLOW
+        super().play(*anims, **kw)
+    # No wait() override: Manim's Scene.wait() is itself a play(Wait(...)), so play() already stretches pauses.
+
+
+SPARK_C = ORANGE
+TRINO_C = BLUE_C
+KUEUE_C = PURPLE_B
+HUB_C = GREEN_C
+FOCUS_Z = 10         # above the spotlight dim
+CELL = 0.56          # one slot = 1 CPU
+STEP = 0.68
+
+
+# official logos (see SOURCES.md there): next to the notebook in the repo, else the build tree, else this Mac's checkout
+LOGOS = next(p for p in (os.environ.get("LOGOS_DIR", ""), "assets/logos", "../../assets/logos",
+                         os.path.expanduser("~/Documents/GitHub/blog-animations/assets/logos")) if p and os.path.isdir(p))
+
+
+def logo(name, height):
+    """An official project logo (SVG as vectors, PNG as an image), scaled to `height`."""
+    path = os.path.join(LOGOS, name)
+    m = ImageMobject(path) if name.endswith(".png") else SVGMobject(path)
+    return m.scale_to_fit_height(height)
+
+
+def row(*parts, buff=0.14):
+    return Group(*parts).arrange(RIGHT, buff=buff)
+
+
+def component(title, sub, pos, w, h, color, icon=None, icon_h=0.42, sub_icon=None):
+    box = RoundedRectangle(width=w, height=h, corner_radius=0.18, color=color, stroke_width=3,
+                           fill_color=color, fill_opacity=0.10).move_to(pos)
+    head = Tex(title, font_size=30) if title else None
+    head = row(*[m for m in (logo(icon, icon_h) if icon else None, head) if m is not None])
+    subt = Tex(sub, font_size=18, color=GREY_B)
+    lines = [head, subt]
+    if sub_icon:  # a second sub line led by its own logo, e.g. (KEDA's logo, "scales 0-8 workers")
+        lines.append(row(logo(sub_icon[0], 0.34), Tex(sub_icon[1], font_size=18, color=GREY_B), buff=0.08))
+    txt = Group(*lines).arrange(DOWN, buff=0.05)
+    txt.move_to(box).align_to(box, UP).shift(DOWN * 0.12)
+    return Group(box, txt)
+
+
+def slot(pos, color):
+    return RoundedRectangle(width=CELL, height=CELL, corner_radius=0.07, color=color, stroke_width=2,
+                            stroke_opacity=0.7).move_to(pos)
+
+
+def pod(letter, color, pos, width=CELL, dashed=False):
+    sq = RoundedRectangle(width=width - 0.06, height=CELL - 0.06, corner_radius=0.06, color=color,
+                          fill_color=color, fill_opacity=0.85 if not dashed else 0.0, stroke_width=2)
+    lab = Tex(letter, font_size=20, color=BLACK if not dashed else color)
+    g = VGroup(sq, lab).move_to(pos)
+    if dashed:
+        g = VGroup(DashedVMobject(sq, num_dashes=14), lab)
+    return g.set_z_index(FOCUS_Z)  # a new pod is what the current step is about
+
+
+def flow(a, b, color=GREY_B, label=None, dashed=False, label_dir=RIGHT, buff=0.08):
+    line = Arrow(a, b, buff=buff, stroke_width=3, color=color, max_tip_length_to_length_ratio=0.5,
+                 tip_length=0.16)
+    if dashed:
+        line = VGroup(DashedLine(a, b, buff=buff, color=color, stroke_width=3, dash_length=0.12),
+                      Arrow(a, b, buff=buff, stroke_width=0, color=color, tip_length=0.18).get_tip())
+    if label is None:
+        return line
+    lab = Tex(label, font_size=20, color=color).next_to(line, label_dir, buff=0.1)
+    return VGroup(line, lab)
+
+
+# %% [markdown]
+# ## Captions and the spotlight
+# `say()` pauses the diagram: it dims everything, shows the point of the next step in big type for as long as it
+# takes to read, then fades back with only that step's pieces lit (`focus`) and the rest dimmed behind a spotlight.
+
+# %% helper
+class SpotlightScene(PacedScene):
+    """A paced scene with pause-card captions and a spotlight on the pieces each step is about."""
+
+    def start(self):
+        # the diagram spans y = -3.14 (storage) to 3.65 (Superset/DataHub): centre the camera on it
+        self.camera.frame_center = np.array([0, 0.255, 0])
+        self.spot = Rectangle(width=config.frame_width + 1, height=config.frame_height + 1, stroke_width=0,
+                              fill_color=BLACK, fill_opacity=0.62).set_z_index(5).move_to(self.camera.frame_center)
+
+    def say(self, text, focus=None, wait=None):
+        """A caption card ("headline|second line"), then the spotlight on `focus`; focus=None clears it."""
+        lines = text.split("|")
+        head = Tex(lines[0], font_size=54)
+        body = [Tex(l, font_size=38, color=GREY_A) for l in lines[1:]]
+        card = VGroup(head, *body).arrange(DOWN, buff=0.3)
+        dim = Rectangle(width=config.frame_width + 1, height=config.frame_height + 1, stroke_width=0,
+                        fill_color=BLACK, fill_opacity=0.72).move_to(self.camera.frame_center)
+        panel = RoundedRectangle(width=card.width + 1.0, height=card.height + 0.7, corner_radius=0.2,
+                                 stroke_color=GREY_B, stroke_width=2, fill_color=BLACK, fill_opacity=0.95)
+        card = VGroup(panel, card).move_to(self.camera.frame_center)
+        VGroup(dim, card).set_z_index(30)
+        words = len(text.replace("|", " ").split())
+        self.play(FadeIn(dim), FadeIn(card, scale=0.96), run_time=0.45)
+        self.wait(wait if wait is not None else 0.5 + 0.12 * words)
+        for m in self.mobjects:                       # behind the card: the spotlight moves to this step's pieces
+            if m not in (dim, card, self.spot):
+                m.set_z_index(0)
+        if focus:
+            for m in focus:
+                m.set_z_index(FOCUS_Z)
+            if self.spot not in self.mobjects:
+                self.add(self.spot)
+        elif self.spot in self.mobjects:
+            self.remove(self.spot)
+        self.play(FadeOut(dim), FadeOut(card), run_time=0.4)
+
+
+# %% [markdown]
+# ## The diagram
+# Every box, slot and arrow, laid out but not animated: the consumers (Superset, DataHub), the engines (Trino with
+# KEDA, the Spark Operator), the Kueue cohort with its two ClusterQueues, the compute (the GPU node's 16 CPU split into
+# Trino's 4 and Spark's 12, the Pis' 7) and the storage (RustFS with the Iceberg REST catalog). `build_diagram()`
+# returns them in a namespace the beats share.
+
+# %% helper
+from types import SimpleNamespace
+
+
+def cq_row(cohort_box, name, prio, quota, color, y):
+    """One ClusterQueue line in the cohort box: a coloured dot, its name and priority, its quota."""
+    dot = Dot(color=color, radius=0.09)
+    a = Tex(name + r" $\cdot$ " + prio, font_size=22)
+    b = Tex(quota, font_size=19, color=GREY_B)
+    g = VGroup(a, b).arrange(DOWN, aligned_edge=LEFT, buff=0.05)
+    return VGroup(dot, g).arrange(RIGHT, buff=0.18).move_to([0, y, 0]).align_to(cohort_box, LEFT).shift(RIGHT * 0.3)
+
+
+def build_diagram():
+    d = SimpleNamespace()
+    # consumers and engines
+    d.superset = component(r"Superset", r"dashboards", [-5.0, 3.15, 0], 3.0, 1.0, TEAL_C, icon="superset.png",
+                           icon_h=0.36)
+    d.datahub = component(r"DataHub", r"lineage $\cdot$ catalog", [5.0, 3.15, 0], 3.0, 1.0, HUB_C,
+                          icon="datahub.svg", icon_h=0.4)
+    d.trino = component(r"Trino", r"coordinator", [-5.0, 1.3, 0], 3.3, 1.8, TRINO_C,
+                        icon="trino-alt.svg", icon_h=0.42, sub_icon=("keda.png", r"KEDA scales 0--8 workers"))
+    d.spark = component(r"Operator", r"pipelines, Dynamic Allocation", [5.0, 1.3, 0], 3.3, 1.8, SPARK_C,
+                        icon="spark.svg", icon_h=0.46)
+    # the Kueue cohort
+    d.cohort_box = RoundedRectangle(width=5.2, height=2.0, corner_radius=0.18, color=KUEUE_C, stroke_width=3,
+                                    fill_color=KUEUE_C, fill_opacity=0.10).move_to([0, 1.6, 0])
+    d.cohort_t = row(logo("kueue.svg", 0.4), Tex(r"Kueue cohort \texttt{lakehouse}", font_size=28)).next_to(
+        d.cohort_box.get_top(), DOWN, 0.1)
+    d.cq_trino = cq_row(d.cohort_box, r"\texttt{trino}", r"interactive (1000)", r"4090: 4 CPU", TRINO_C, 1.55)
+    d.cq_spark = cq_row(d.cohort_box, r"\texttt{lakehouse}", r"batch (100)", r"Pis: 7 CPU, then 4090: 12 CPU", SPARK_C, 0.92)
+    # compute: the GPU node and the Pis
+    d.node = RoundedRectangle(width=6.4, height=2.05, corner_radius=0.18, color=GREY_B, stroke_width=2,
+                              fill_color=GREY_E, fill_opacity=0.6).move_to([-3.45, -1.05, 0])
+    d.node_t = row(logo("gpu-card.png", 0.3),
+                   Tex(r"GPU node: flavor \texttt{4090} $\cdot$ 16 CPU", font_size=22), buff=0.12).next_to(
+        d.node.get_top(), DOWN, 0.1)
+    d.pis = RoundedRectangle(width=5.7, height=2.05, corner_radius=0.18, color=GREY_B, stroke_width=2,
+                             fill_color=GREY_E, fill_opacity=0.6).move_to([3.75, -1.05, 0])
+    d.pis_t = row(logo("pi-board.png", 0.3),
+                  Tex(r"6 Raspberry Pis: flavor \texttt{pi-workers} $\cdot$ 7 CPU", font_size=22), buff=0.12).next_to(
+        d.pis.get_top(), DOWN, 0.1)
+    # 4090 slots: 2 rows of 8; the two left columns (4 CPU) are Trino's nominal share, the rest (12) Spark's
+    g_pos = []
+    for r, y in enumerate((-0.8, -1.52)):
+        for c in range(8):
+            g_pos.append(((c, r), np.array([d.node.get_x() + (c - 3.5) * STEP, y, 0])))
+    d.trino_slots = [p for (c, r), p in g_pos if c < 2]
+    d.spark_slots = [p for (c, r), p in sorted(g_pos, key=lambda t: (t[0][0], t[0][1])) if c >= 2]
+    d.g_slots = VGroup(*[slot(p, TRINO_C if c < 2 else SPARK_C) for (c, r), p in g_pos])
+    d.pi_pos = [np.array([d.pis.get_x() + (i - 3) * STEP, -1.15, 0]) for i in range(7)]
+    d.pi_slots = VGroup(*[slot(p, SPARK_C) for p in d.pi_pos])
+    d.share = VGroup(Tex(r"Trino's 4", font_size=18, color=TRINO_C), Tex(r"Spark's 12", font_size=18, color=SPARK_C))
+    d.share[0].move_to([d.node.get_x() - 3 * STEP, -1.95, 0])
+    d.share[1].move_to([d.node.get_x() + 1.5 * STEP, -1.95, 0])
+    # storage: RustFS and the one Iceberg REST catalog every engine goes through
+    d.store = RoundedRectangle(width=12.6, height=0.72, corner_radius=0.18, color=YELLOW_D, stroke_width=3,
+                               fill_color=YELLOW_D, fill_opacity=0.10).move_to([0, -2.78, 0])
+    d.catalog = row(logo("iceberg-icon.png", 0.4), Tex(r"Iceberg REST catalog", font_size=24))
+    d.store_t = Group(row(logo("rustfs.svg", 0.36), Tex(r"RustFS object store $+$", font_size=24), d.catalog),
+                      Tex(r"\texttt{bronze} $\to$ \texttt{silver} $\to$ \texttt{gold}", font_size=24)).arrange(
+        RIGHT, buff=0.5).move_to(d.store)
+    # arrows: straight, both engines into the cohort at the same height, the cohort down to the compute
+    d.sql = flow(d.superset[0].get_bottom(), d.trino[0].get_top(), TEAL_C, r"SQL", label_dir=RIGHT)
+    y_q = (d.cq_trino.get_y() + d.cq_spark.get_y()) / 2
+    d.to_q_t = flow([d.trino[0].get_right()[0], y_q, 0], [d.cohort_box.get_left()[0], y_q, 0], TRINO_C)
+    d.to_q_s = flow([d.spark[0].get_left()[0], y_q, 0], [d.cohort_box.get_right()[0], y_q, 0], SPARK_C)
+    y_top, y_bot = d.cohort_box.get_bottom()[1], d.node.get_top()[1]
+    d.admit = VGroup(flow([-1.6, y_top, 0], [-1.6, y_bot, 0], KUEUE_C), flow([1.8, y_top, 0], [1.8, y_bot, 0], KUEUE_C))
+    d.admit_l = Tex(r"admits pods", font_size=19, color=KUEUE_C).move_to([0, (y_top + y_bot) / 2, 0])
+    d.rw = VGroup(flow([-3.45, -2.08, 0], [-3.45, -2.42, 0], YELLOW_D, buff=0.0),
+                  flow([3.75, -2.08, 0], [3.75, -2.42, 0], YELLOW_D, buff=0.0))
+    d.rw_l = Tex(r"read / write Iceberg tables", font_size=19, color=YELLOW_D).move_to([0.15, -2.25, 0])
+    d.lineage = flow(d.spark[0].get_top(), d.datahub[0].get_bottom(), HUB_C, r"Spark lineage", dashed=True,
+                     label_dir=LEFT)
+    # DataHub pulls metadata itself (ingestion connectors for Superset, Trino and the Iceberg catalog): a self-loop
+    hl = d.datahub[0].get_left()
+    d.ingest = CurvedArrow(hl + UP * 0.28, hl + DOWN * 0.28, angle=TAU * 0.55, color=HUB_C, stroke_width=3,
+                           tip_length=0.16)
+    d.ingest_l = VGroup(Tex(r"connectors pull metadata", font_size=21, color=HUB_C),
+                        Tex(r"Superset $\cdot$ Trino $\cdot$ Iceberg", font_size=19, color=HUB_C)).arrange(
+        DOWN, buff=0.06).next_to(d.ingest, LEFT, buff=0.15)
+    return d
+
+
+# %% [markdown]
+# ## Beat 1: the layout
+# Storage and compute first, then the cohort with its two queues, then the engines and the consumers.
+
+# %% helper
+def beat_layout(s, d):
+    s.play(LaggedStart(FadeIn(d.store), FadeIn(d.store_t), FadeIn(d.node), FadeIn(d.node_t), FadeIn(d.pis),
+                       FadeIn(d.pis_t), lag_ratio=0.15), run_time=1.6)
+    s.play(FadeIn(d.g_slots, lag_ratio=0.03), FadeIn(d.pi_slots, lag_ratio=0.05), FadeIn(d.share), run_time=1.0)
+    s.play(FadeIn(d.cohort_box), FadeIn(d.cohort_t), run_time=0.8)
+    s.play(FadeIn(d.cq_trino, shift=RIGHT * 0.2), FadeIn(d.cq_spark, shift=RIGHT * 0.2), run_time=0.8)
+    s.say(r"One cohort, two queues|Trino: interactive (1000) $\cdot$ Spark: batch (100)",
+          [d.cohort_box, d.cohort_t, d.cq_trino, d.cq_spark, d.g_slots, d.pi_slots, d.share])
+    s.play(FadeIn(d.trino), FadeIn(d.spark), FadeIn(d.superset), FadeIn(d.datahub), run_time=1.0)
+
+
+# %% [markdown]
+# ## Beat 2: the data flow
+# Superset queries Trino, both engines go through Kueue to the compute and read and write the same Iceberg tables
+# through one REST catalog; DataHub gets Spark's lineage and pulls everything else with its connectors.
+
+# %% helper
+def beat_data_flow(s, d):
+    s.say(r"Superset queries Trino; Spark builds the tables|All engines share one Iceberg REST catalog",
+          [d.superset, d.trino, d.spark, d.sql, d.to_q_t, d.to_q_s, d.admit, d.admit_l, d.store, d.store_t, d.rw, d.rw_l])
+    s.play(GrowArrow(d.sql[0]) if isinstance(d.sql[0], Arrow) else Create(d.sql[0]), FadeIn(d.sql[1]), run_time=0.7)
+    s.play(GrowArrow(d.to_q_t), GrowArrow(d.to_q_s), run_time=0.7)
+    s.play(*[GrowArrow(a) for a in d.admit], FadeIn(d.admit_l), run_time=0.7)
+    s.play(*[GrowArrow(a) for a in d.rw], FadeIn(d.rw_l), run_time=0.7)
+    ring = SurroundingRectangle(d.catalog, color=YELLOW, buff=0.1, corner_radius=0.12, stroke_width=4).set_z_index(FOCUS_Z + 1)
+    s.play(Create(ring), d.catalog[1].animate.set_color(YELLOW), run_time=0.6)
+    for _ in range(2):  # pulse the ring
+        s.play(ring.animate.set_stroke(width=8), run_time=0.3)
+        s.play(ring.animate.set_stroke(width=4), run_time=0.3)
+    s.play(FadeOut(ring), d.catalog[1].animate.set_color(WHITE), run_time=0.5)
+    s.say(r"DataHub tracks lineage and metadata|Spark pushes lineage; connectors pull the rest",
+          [d.datahub, d.lineage, d.ingest, d.ingest_l, d.spark])
+    s.play(Create(d.lineage[0]), FadeIn(d.lineage[1]), Create(d.ingest), FadeIn(d.ingest_l), run_time=1.2)
+
+
+# %% [markdown]
+# ## Beat 3: Spark fills the cluster
+# A pipeline's driver, then Dynamic Allocation growing its executors 1, 2, 4, 6 on the Pis; with the Pis full, two
+# more pipelines land on the GPU node, and the second borrows 2 CPU of Trino's idle share.
+
+# %% helper
+def grow(s, slots, k=0, run_time=0.5):
+    """A driver, then executors in Dynamic Allocation's steps (1, 1, 2, 2), in `slots` from index k."""
+    app = [pod("D", SPARK_C, slots[k])]
+    s.play(FadeIn(app[0], scale=0.6), run_time=run_time)
+    for n in (1, 1, 2, 2):
+        new = [pod("E", SPARK_C, slots[k + len(app) + i]) for i in range(n)]
+        app += new
+        s.play(LaggedStart(*[FadeIn(p, scale=0.6) for p in new], lag_ratio=0.2), run_time=run_time)
+    return app
+
+
+def beat_spark_fills(s, d):
+    s.say(r"A Spark pipeline starts|Executors grow 1 $\to$ 2 $\to$ 4 $\to$ 6", [d.spark, d.to_q_s, d.cq_spark, d.pis, d.pis_t, d.pi_slots])
+    d.app_a = grow(s, d.pi_pos)
+    s.play(Indicate(d.pis, color=SPARK_C, scale_factor=1.02), run_time=0.6)
+    s.say(r"Pis full|More pipelines spill onto the 4090",
+          [d.pis, d.pis_t, d.pi_slots, *d.app_a, d.node, d.node_t, d.g_slots, d.share, d.admit, d.admit_l])
+    slots = d.spark_slots + d.trino_slots[:2]           # Spark's 12, then the 2 it borrows from Trino
+    d.apps = [grow(s, slots, 0, 0.4), grow(s, slots, 7, 0.4)]
+    d.borrowed = d.apps[1][-2:]
+    box = SurroundingRectangle(VGroup(*d.borrowed), color=TRINO_C, buff=0.06, corner_radius=0.08).set_z_index(FOCUS_Z)
+    s.say(r"Spark borrows Trino's idle CPU", [d.node, d.node_t, d.g_slots, d.share, *d.apps[0], *d.apps[1]])
+    s.play(Create(box), run_time=0.6)
+    s.play(FadeOut(box), run_time=0.3)
+
+
+# %% [markdown]
+# ## Beat 4: a dashboard query
+# Superset sends a query; KEDA asks for 8 Trino workers (0.5 CPU each, Trino's 4 CPU). They wait, gated, until Kueue
+# admits them; the first four fit in Trino's idle 2 CPU.
+
+# %% helper
+def beat_dashboard_query(s, d):
+    pulse = Dot(color=TEAL_C, radius=0.1).set_z_index(FOCUS_Z).move_to(d.superset[0].get_bottom())
+    s.say(r"A dashboard query|KEDA asks for 8 Trino workers", [d.superset, d.sql, d.trino, d.to_q_t, d.cq_trino])
+    s.play(MoveAlongPath(pulse, Line(d.superset[0].get_bottom(), d.trino[0].get_top())), run_time=0.7)
+    s.play(FadeOut(pulse), run_time=0.2)
+    half = CELL / 2
+    w_pos = []                                          # workers 0-3 take Trino's idle slots, 4-7 the borrowed two
+    for p in d.trino_slots[2:] + d.trino_slots[:2]:
+        w_pos += [p + LEFT * half / 2, p + RIGHT * half / 2]
+    wait_pos = [np.array([-5.0 + (i - 3.5) * 0.36, 0.72, 0]) for i in range(8)]
+    d.pending = [pod("W", TRINO_C, p, width=half + 0.04, dashed=True) for p in wait_pos]
+    s.play(LaggedStart(*[FadeIn(p, shift=DOWN * 0.15) for p in d.pending], lag_ratio=0.1), run_time=0.8)
+    d.workers = [pod("W", TRINO_C, p, width=half + 0.04) for p in w_pos]
+    s.say(r"4 fit in Trino's idle CPU", [d.trino, *d.pending, d.node, d.node_t, d.g_slots, d.share])
+    s.play(*[ReplacementTransform(d.pending[i], d.workers[i]) for i in range(4)], run_time=0.9)
+    s.wait(0.4)
+
+
+# %% [markdown]
+# ## Beat 5: partial preemption
+# The other four need the CPU Spark borrowed, and Trino outranks Spark: Kueue reclaims it by evicting the youngest
+# executors only (never the driver). Spark decommissions them first (`spark.decommission.enabled` with
+# `spark.storage.decommission.enabled`): it migrates their shuffle blocks to the executors that stay, so finished map
+# output is kept rather than recomputed. Migration is best effort: blocks still unmigrated when the pod's grace period
+# ends are recomputed. The replacements wait, gated, while Trino answers the query.
+
+# %% helper
+def beat_partial_preemption(s, d):
+    s.say(r"4 need the borrowed CPU|Kueue reclaims it: Trino outranks Spark",
+          [d.cohort_box, d.cohort_t, d.cq_trino, d.cq_spark, d.trino, *d.pending, *d.workers[:4], *d.borrowed,
+           d.node, d.g_slots, d.share])
+    s.play(Indicate(d.cq_trino, color=TRINO_C), run_time=0.7)
+    victims = d.borrowed
+    marks = [SurroundingRectangle(v, color=YELLOW, buff=0.05, corner_radius=0.08).set_z_index(FOCUS_Z) for v in victims]
+    s.play(*[Create(m) for m in marks], Indicate(d.apps[1][0], color=GREEN, scale_factor=1.15), run_time=0.8)
+    s.say(r"Partial preemption|Youngest executors go; the driver stays",
+          [d.node, d.node_t, d.g_slots, d.share, *d.apps[1], *marks, *d.workers[:4], *d.pending[4:]])
+    s.say(r"Decommission first|Shuffle blocks move to surviving executors",
+          [d.node, d.node_t, d.g_slots, *d.apps[1], *marks, *d.workers[:4], *d.pending[4:]])
+    survivors = d.apps[1][1:-2]
+    blocks = [(Square(0.1, color=YELLOW, fill_opacity=1, stroke_width=0).move_to(v.get_center()).set_z_index(FOCUS_Z + 1), t)
+              for v in victims for t in survivors[:3]]
+    # the label sits where the node's title is (no room below: Trino's workers), the title steps aside meanwhile
+    tag = Tex(r"shuffle blocks $\rightarrow$ surviving executors", font_size=22, color=YELLOW).set_z_index(FOCUS_Z + 1)
+    tag.move_to(d.node_t).align_to(VGroup(*victims), LEFT)
+    s.add(*[b for b, _ in blocks])
+    s.play(FadeOut(d.node_t), FadeIn(tag), run_time=0.4)
+    s.play(LaggedStart(*[b.animate.move_to(t.get_center()) for b, t in blocks], lag_ratio=0.12), run_time=1.6)
+    s.play(*[FadeOut(b) for b, _ in blocks], *[FadeOut(m) for m in marks], *[FadeOut(v, scale=0.5) for v in victims],
+           FadeOut(tag), FadeIn(d.node_t), run_time=0.7)
+    # Spark's docs: decommission migrates shuffle (and RDD) blocks "best effort"; blocks still unmigrated when the
+    # pod is killed (grace period 120 s here, no fallback storage) are recomputed, so the claim is about migrated ones
+    s.say(r"Finished work is kept|Migrated shuffle blocks aren't recomputed",
+          [d.node, d.node_t, d.g_slots, *survivors, d.apps[1][0], *d.workers[:4], *d.pending[4:]])
+    s.play(*[ReplacementTransform(d.pending[i], d.workers[i]) for i in range(4, 8)], run_time=0.9)
+    # Dynamic Allocation still wants those executors back: their replacements stay gated in the Spark box
+    d.gated = [pod("E", SPARK_C, np.array([5.0 + (i - 0.5) * 0.66, 0.72, 0]), dashed=True) for i in range(2)]
+    d.gated_l = Tex(r"gated", font_size=19, color=SPARK_C).set_z_index(FOCUS_Z).next_to(VGroup(*d.gated), RIGHT, 0.12)
+    s.play(*[FadeIn(g, shift=DOWN * 0.15) for g in d.gated], FadeIn(d.gated_l), run_time=0.6)
+    s.say(r"Trino runs 8 workers|Spark's replacements wait, gated",
+          [d.trino, *d.workers, d.node, d.node_t, d.g_slots, d.spark, *d.gated, d.gated_l])
+    ans = Dot(color=TEAL_C, radius=0.1).set_z_index(FOCUS_Z).move_to(d.trino[0].get_top())
+    s.play(MoveAlongPath(ans, Line(d.trino[0].get_top(), d.superset[0].get_bottom())), run_time=0.7)
+    s.play(Flash(d.superset[0].get_center(), color=TEAL_C, line_length=0.3), FadeOut(ans), run_time=0.5)
+
+
+# %% [markdown]
+# ## Beat 6: idle again
+# The dashboard goes quiet, KEDA scales Trino's workers back to zero, and Kueue admits Spark's gated executors.
+
+# %% helper
+def beat_idle(s, d):
+    s.say(r"Dashboard idle|KEDA scales Trino to zero", [d.trino, d.superset, d.sql, *d.workers, d.node, d.node_t, d.g_slots, d.share])
+    s.play(LaggedStart(*[FadeOut(w, scale=0.5) for w in d.workers], lag_ratio=0.08), run_time=0.9)
+    back = [pod("E", SPARK_C, d.trino_slots[i]) for i in range(2)]
+    s.play(FadeOut(d.gated_l), *[ReplacementTransform(d.gated[i], back[i]) for i in range(2)], run_time=0.9)
+    s.say(r"Spark grows back", [d.spark, d.cq_spark, d.node, d.node_t, d.g_slots, d.share, *d.apps[1], *back])
+    s.say(r"Trino gets its CPU in about a minute|Spark loses 2 executors, not the run")
+
+
+# %% scene ComputeSharing
+class ComputeSharing(SpotlightScene):
+    """Spark and Trino share one Kueue cohort; a dashboard query reclaims Trino's share by partial preemption."""
+
+    def construct(self):
+        self.start()
+        d = build_diagram()
+        for beat in (beat_layout, beat_data_flow, beat_spark_fills, beat_dashboard_query, beat_partial_preemption,
+                     beat_idle):
+            beat(self, d)

@@ -26,6 +26,7 @@ POSTS = {
     "post4_four_subspaces.py": "4. Four Fundamental Subspaces",
     "post6_eigen_svd.py": "6. Eigenvalues, Eigenvectors and the Singular Value Decomposition",
     "pqc_part6.py": "Private Cloud 6. Post-Quantum Cryptography for the Homelab",
+    "lakehouse_part8.py": "Private Cloud 8. Spark and Trino Share One Kueue Cohort",
 }
 
 # Where each scene is used on pradeepr.cloud: file names under static/files/linalg/, or folder/file for other series.

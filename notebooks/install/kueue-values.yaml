@@ -11,7 +11,12 @@ managerConfig:
     integrations:
       frameworks:
         - "pod"
+        - "sparkoperator.k8s.io/sparkapplication"   # 2026-12-15: lakehouse namespace (Spark operator v2.6.1)
 controllerManager:
+  featureGates:
+    - {name: SparkApplicationIntegration, enabled: true}
+    - {name: ElasticJobsViaWorkloadSlicesForSparkApplication, enabled: true}   # Spark Dynamic Allocation as elastic workloads
+    - {name: PartialPreemption, enabled: true}   # KEP-975: reclaim executors from an elastic Spark app instead of evicting it
   manager:
     resources:
       requests:
