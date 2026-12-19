@@ -271,7 +271,9 @@ def col(sql, label):
     return {"expressionType": "SQL", "sqlExpression": sql, "label": label}
 
 
-BASE_MAP = "tile://https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"   # CARTO dark tiles: in the default CSP
+# OpenStreetMap's own tiles: no key, and already in Superset's default CSP (connect-src). CARTO's dark tiles, the first
+# choice, now answer keyless sites with an "API KEY REQUIRED" tile (2026-12-18).
+BASE_MAP = "tile://https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 T_RAW = {"query_mode": "raw", "include_search": False, "show_cell_bars": False}   # no in-cell bars: years aren't amounts
 BIG = "big_number_total"
 station = {   # follow a click on the station map (Central Park until then)
@@ -443,7 +445,7 @@ NOTE = ("### Today's weather, against every year on record\n"
         "**Hover over a station on the map, click it** and the second half of the page is about that station "
         "(Central Park until you do; click it again to clear). Normal means the 1991-2020 average for this date; in the record "
         "watch, the margin is how far today is from the record (negative: a new record). Updated every four hours. "
-        "Map tiles &copy; [CARTO](https://carto.com/attributions), &copy; [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.")
+        "Map &copy; [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.")
 STATION = [station[k] for k in station]
 d3 = dashboard("Today in weather history", "today", [
     [(NOTE, 12, 16)],
