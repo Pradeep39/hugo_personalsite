@@ -167,13 +167,16 @@ FROM ({tvs_sql(station_default=True)}) v
 CROSS JOIN UNNEST(ARRAY[
   ROW(1, 'Station', v.station_name || ', ' || v.state_name),
   ROW(2, 'Temperature now', format('%.1f °F', v.temp_now_f)),
-  ROW(3, 'Today''s high and low', format('%.0f °F and %.0f °F', v.today_high_f, v.today_low_f)),
-  ROW(4, 'High vs normal for the date', format('%+.1f °F (normal %.0f °F)', v.high_vs_normal_f, v.normal_high_f)),
-  ROW(5, 'Past years beaten', format('%.0f%% of %d years', v.high_beats_pct, v.years_of_highs)),
-  ROW(6, 'Last year this warm', coalesce(CAST(v.last_year_this_warm AS varchar), 'never: a record today')),
-  ROW(7, 'Record high for the date', format('%.1f °F in %d', v.record_high_f, v.record_high_year)),
-  ROW(8, 'Precipitation today', format('%.2f in', v.precip_today_in)),
-  ROW(9, 'Records since', CAST(v.first_year AS varchar))
+  ROW(3, 'Today''s high', format('%.1f °F', v.today_high_f)),
+  ROW(4, 'High vs normal', format('%+.1f °F (normal %.0f °F)', v.high_vs_normal_f, v.normal_high_f)),
+  ROW(5, 'Today''s low', format('%.1f °F', v.today_low_f)),
+  ROW(6, 'Low vs normal', format('%+.1f °F (normal %.0f °F)', v.low_vs_normal_f, v.normal_low_f)),
+  ROW(7, 'Past years beaten (high)', format('%.0f%% of %d years', v.high_beats_pct, v.years_of_highs)),
+  ROW(8, 'Last year this warm', coalesce(CAST(v.last_year_this_warm AS varchar), 'never: a record today')),
+  ROW(9, 'Record high for the date', format('%.1f °F in %d', v.record_high_f, v.record_high_year)),
+  ROW(10, 'Record low for the date', format('%.1f °F in %d', v.record_low_f, v.record_low_year)),
+  ROW(11, 'Precipitation today', format('%.2f in', v.precip_today_in)),
+  ROW(12, 'Records since', CAST(v.first_year AS varchar))
 ]) AS r(ord, label, value)""", cache_timeout=HOUR)
 
 
@@ -296,7 +299,7 @@ BIG = "big_number_total"
 station = {   # follow a click on the station map (Central Park until then)
     "card": chart("Today: the station (click one on the map)", "table", CARD, {**T_RAW,
         "all_columns": [col("label", " "), col("value", "  ")], "order_by_cols": [json.dumps(["ord", True])],
-        "row_limit": 20}),   # above the 9 rows, or Superset shows a "row limit reached" warning
+        "row_limit": 20}),   # above the 12 rows, or Superset shows a "row limit reached" warning
     "records": chart("Today: the records for this date", "table", RECS, {**T_RAW,
         "all_columns": [col("record", "Record"), col("format('%.1f %s', value, unit)", "Value"), col("year", "Year"),
                         col("if(today IS NULL, '', format('%.1f %s', today, unit))", "Today")],
