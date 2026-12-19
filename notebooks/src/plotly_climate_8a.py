@@ -180,7 +180,7 @@ straight line with every 0.1 °F; its own colour; and the decade as the animatio
                     hover_data={"warming_f": ":+.2f", "high_f": ":.1f", "prcp_in": ":.1f", "snow_in": ":.0f",
                                 "size": False, "decade_label": False, "state_title": False},
                     title="Six dimensions: warmth, precipitation, snowfall, warming (size), state, decade", height=720)
-fig.update_traces(marker={"sizemode": "diameter", "sizeref": state_decade["size"].max() / 32, "sizemin": 2})
+fig.update_traces(marker={"sizemode": "diameter", "sizeref": state_decade["size"].max() / 24, "sizemin": 4})
 fig.update_layout(legend={"font": {"size": 10}, "itemsizing": "constant"})
 fig.show()"""),
     new_markdown_cell("""---
