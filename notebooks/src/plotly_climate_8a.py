@@ -139,10 +139,13 @@ station_decade["label"] = station_decade.state + " - " + station_decade.name
 fig = px.scatter_map(station_decade, lat="latitude", lon="longitude", color="anomaly_f", hover_name="label",
                      hover_data={"anomaly_f": ":+.2f", "latitude": False, "longitude": False, "decade_label": False},
                      animation_frame="decade_label", color_continuous_scale="RdBu_r", range_color=[-3, 3],
-                     zoom=2.9, center={"lat": 39, "lon": -97}, map_style="open-street-map", height=640,
+                     zoom=2.9, center={"lat": 39, "lon": -97}, map_style="white-bg", height=640,
                      labels={"anomaly_f": "°F vs normal", "decade_label": "decade"},
                      title="Every station's decade against the 1991-2020 normal")
 fig.update_traces(marker={"size": 7, "opacity": 0.85})
+# OpenStreetMap's tiles as an explicit layer on today's address (the built-in "open-street-map" style got a 403)
+fig.update_layout(map_layers=[{"below": "traces", "sourcetype": "raster", "sourceattribution": "© OpenStreetMap contributors",
+                               "source": ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"]}])
 fig.show()"""),
 
     new_markdown_cell("""## 4. Five dimensions at once
