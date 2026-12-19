@@ -1,6 +1,6 @@
 # Trino 484, preferring the GPU node (falls back to the Pis): one coordinator and two workers, one catalog "lake" = RustFS's Iceberg REST catalog.
 server:
-  workers: 0                 # KEDA owns the worker count (0..4), from the coordinator's own /metrics
+  workers: 0                 # KEDA owns the worker count (0..8): a daytime schedule, plus the coordinator's own /metrics
   keda:
     enabled: true
     pollingInterval: 10
@@ -8,6 +8,14 @@ server:
     minReplicaCount: 0
     maxReplicaCount: 8          # Superset asks for 8 workers per query (required_workers_count); Kueue's trino queue fits exactly 8
     triggers:
+    # the public dashboards: all 8 workers from 7 am to 11 pm Central, so a visitor never waits for workers to start
+    # (KEDA takes the highest count any trigger asks for; at night the query triggers below scale from zero as before)
+    - type: cron
+      metadata:
+        timezone: America/Chicago
+        start: "0 7 * * *"
+        end: "0 23 * * *"
+        desiredReplicas: "8"
     # a query that finds no worker waits (query-manager.required-workers=1, up to 5 min) and raises RequiredWorkers
     - type: metrics-api
       metricType: Value
