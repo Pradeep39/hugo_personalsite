@@ -68,12 +68,13 @@ coordinator:
           - {key: kubernetes.io/hostname, operator: In, values: [hpomen45l]}
   tolerations:
   - {key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}
-  jvm: {maxHeapSize: "1G"}        # the only always-on Trino pod: planning and metadata, no query work
+  jvm: {maxHeapSize: "1536M"}     # the only always-on Trino pod: planning and metadata, no query work
+                                  # (1G in 1.5Gi was OOMKilled 2026-12-18 with 8 workers up: the JVM needs ~1Gi off-heap)
   config:
     query: {maxMemoryPerNode: "512MB"}
   resources:
-    requests: {cpu: 100m, memory: 1280Mi}
-    limits: {memory: 1536Mi}
+    requests: {cpu: 100m, memory: 2304Mi}
+    limits: {memory: 2560Mi}
 worker:
   # Kueue: every worker pod is a Workload in LocalQueue "trino" (plain-pod integration), at priority "interactive"
   labels:
