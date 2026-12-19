@@ -164,7 +164,7 @@ The [Kubeflow Spark Operator](https://github.com/kubeflow/spark-operator) runs t
 | silver | `noaa_silver.daily_weather` | 48,234,082 | one row per station and day, only values that passed NOAA's quality checks |
 | gold | `dim_station`, `station_monthly`, `state_annual` | 1,218 / 1,593,239 / 6,501 | stations, monthly climate with 1991–2020 normals and anomalies, state by year |
 
-The job uses Spark Dynamic Allocation: it starts with one executor and asks for more as tasks back up, up to 15 on the GPU node, and Kueue admits each step as a new slice of an elastic workload. The full backfill takes 12 minutes there, against 32 minutes on four Pi executors; the daily run replaces only the current year in bronze and the current decade in silver. How Kueue lets Spark borrow capacity from Trino, and hands it back, is the subject of Part 8.
+The job uses Spark Dynamic Allocation: it starts with one executor and asks for more as tasks back up, and Kueue admits each step as a new slice of an elastic workload. It runs on the Pis, next to the data, with the driver and up to six executors, which is what their free memory holds; the full backfill takes 29 minutes, and the daily run replaces only the current year in bronze and the current decade in silver. The GPU node is Spark's overflow, and how Kueue lets Spark borrow capacity from Trino there, and hands it back, is the subject of Part 8.
 
 ### Step 9: An AI store on the same object store
 
