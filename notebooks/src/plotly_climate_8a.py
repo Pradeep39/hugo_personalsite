@@ -165,11 +165,12 @@ OpenStreetMap tiles, no access token (the 2020 version used Mapbox)."""),
 station_decade = station_decade.sort_values(["decade", "station_id"])
 station_decade["decade_label"] = station_decade.decade.astype(int).astype(str) + "s"
 station_decade["label"] = station_decade.state + " - " + station_decade.name
-print(station_decade.station_id.nunique(), "stations;", "median warming by decade (°F):",
-      station_decade.groupby("decade_label").warming_f.median().round(2).to_dict())
+print(station_decade.station_id.nunique(), "stations; median warming by decade (°F):",
+      station_decade.groupby("decade_label").warming_f.median().round(2).to_dict(),
+      "| share of 2020s stations above +4 °F:", round((station_decade[station_decade.decade == 2020].warming_f > 4).mean(), 3))
 fig = px.scatter_map(station_decade, lat="latitude", lon="longitude", color="warming_f", hover_name="label",
                      hover_data={"warming_f": ":+.2f", "latitude": False, "longitude": False, "decade_label": False},
-                     animation_frame="decade_label", color_continuous_scale="RdBu_r", range_color=[-3, 3],
+                     animation_frame="decade_label", color_continuous_scale="RdBu_r", range_color=[-4, 4],
                      zoom=2.9, center={"lat": 39, "lon": -97}, map_style="white-bg", height=640,
                      labels={"warming_f": "°F vs its 1901-1930", "decade_label": "decade"},
                      title="Every station's decade against its own 1901-1930 average")
