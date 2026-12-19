@@ -80,9 +80,9 @@ configOverrides:
     AUTH_ROLE_PUBLIC = "Public"
     PUBLIC_ROLE_LIKE = None
 supersetNode:
-  resources:
-    requests: {cpu: 200m, memory: 768Mi}
-    limits: {memory: 1536Mi}
+  resources:              # 1.5Gi was OOMKilled 2026-12-18 (public dashboard + an admin script in the same pod)
+    requests: {cpu: 200m, memory: 1Gi}
+    limits: {memory: 2560Mi}
 supersetWorker:
   # Celery defaults to one process per CPU: 32 on the GPU node, which overruns the memory limit
   command:

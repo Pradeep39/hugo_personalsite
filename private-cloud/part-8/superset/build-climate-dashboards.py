@@ -14,7 +14,8 @@ import uuid
 import requests
 
 S = requests.Session()
-B = "http://localhost:8088/api/v1"
+import os  # noqa: E402
+B = os.environ.get("SUPERSET_API", "http://localhost:8088/api/v1")   # from the worker pod: http://superset:8088/api/v1
 # Sign in with an admin session cookie, not just a JWT: with AUTH_ROLE_PUBLIC set (the public dashboard),
 # Flask-AppBuilder answers every endpoint the Public role may read as the anonymous user without looking at the JWT,
 # so lookups by name would only see the public dashboard's charts and the script would create duplicates.
@@ -29,7 +30,7 @@ with _app.test_request_context():
     S.headers["X-CSRFToken"] = generate_csrf()          # its secret goes into the same session
     _cookie = _app.session_interface.get_signing_serializer(_app).dumps(dict(_session))
 S.cookies.set(_app.config.get("SESSION_COOKIE_NAME", "session"), _cookie)
-S.headers["Referer"] = "http://localhost:8088"
+S.headers["Referer"] = B.rsplit("/api/", 1)[0]
 assert S.get(f"{B}/me/").json()["result"]["username"] == "admin", "not signed in as admin"
 
 
@@ -99,11 +100,23 @@ WHERE h.month = month({TODAY}) AND h.day = day_of_month({TODAY})"""
 
 # One row per station: today's live reading next to the history of this date (earlier years only). Ties for a record
 # go to the most recent year.
-# A click on the station map cross-filters the station charts by the station's longitude and latitude (deck.gl's
-# cross filter), so every dataset the click should reach carries both columns from dim_station. Until a station is
-# clicked, the station datasets show Central Park.
+# A click on the station map cross-filters the station charts with a small longitude/latitude box around the click
+# (deck.gl's scatter cross filter: >= and <= on both columns). The station datasets take that box out of the query
+# (get_filters(..., remove_filter=True)) and show the one station nearest its centre; with no click, Central Park.
+# The box's numbers go through Jinja's float filter, so nothing but a number reaches the SQL.
 CENTRAL_PARK = "USW00094728"
-UNTIL_CLICKED = f"""{{% if not filter_values('latitude') %}} AND t.station_id = '{CENTRAL_PARK}' {{% endif %}}"""
+
+
+def picked_station(col):
+    """SQL: `AND <col> = <the clicked station>`."""
+    return ("""{% set lo = get_filters('longitude', remove_filter=True) | map(attribute='val') | map('float') | list %}"""
+            """{% set la = get_filters('latitude', remove_filter=True) | map(attribute='val') | map('float') | list %}"""
+            """{% if lo and la %}"""
+            f""" AND {col} = (SELECT station_id FROM lake.noaa_gold.dim_station ORDER BY """
+            """power(longitude - ({{ (lo | sum) / (lo | length) }}), 2) + power(latitude - ({{ (la | sum) / (la | length) }}), 2) LIMIT 1)"""
+            """{% else %}"""
+            f""" AND {col} = '{CENTRAL_PARK}'"""
+            """{% endif %}""")
 BANDS = [   # today's high vs normal, for the map's colours (label_colors in the dashboard)
     ("10 °F or more above normal", "#B2182B"), ("5 to 10 °F above", "#EF8A62"), ("within 5 °F of normal", "#BDBDBD"),
     ("5 to 10 °F below", "#67A9CF"), ("10 °F or more below", "#2166AC")]
@@ -137,7 +150,7 @@ FROM (
   FROM lake.noaa_gold.today_weather t
   JOIN lake.noaa_gold.dim_station s ON s.station_id = t.station_id
   JOIN {HIST.replace("WHERE", "ON h.station_id = t.station_id AND")} AND h.year < year({TODAY})
-  {"WHERE true " + UNTIL_CLICKED if station_default else ""}
+  {"WHERE true " + picked_station("t.station_id") if station_default else ""}
   GROUP BY t.station_id, t.state, t.station_label, s.longitude, s.latitude, s.name, s.state_name, t.temp_now_f,
            t.today_high_f, t.today_low_f, t.precip_today_in, t.source, t.as_of
 ) x"""
@@ -167,7 +180,7 @@ FROM lake.noaa_gold.daily_by_calendar_day h       -- partitioned by month and da
 JOIN lake.noaa_gold.dim_station s ON s.station_id = h.station_id
 LEFT JOIN lake.noaa_gold.today_weather t ON t.station_id = h.station_id
 WHERE h.month = month({TODAY}) AND h.day = day_of_month({TODAY})
-{UNTIL_CLICKED.replace("t.station_id", "h.station_id")}""", cache_timeout=HOUR)
+{picked_station("h.station_id")}""", cache_timeout=HOUR)
 
 
 # The State and Station dropdowns read their options from the small station table, never from the big daily one, and
@@ -285,9 +298,9 @@ station = {   # follow a click on the station map (Central Park until then)
         "styleTemplate": ".st{font-size:22px;font-weight:600;padding:4px 2px} .st .m{display:block;font-size:13px;"
                          "font-weight:400;opacity:.7;margin-top:2px}"}),
     "now": chart("Today: temperature now (°F)", BIG, ATS, {
-        "metric": m("MAX(temp_now_f)", "°F"), "subheader": "now, Open-Meteo", "y_axis_format": ".1f"}),
+        "metric": m("MAX(temp_now_f)", "°F"), "subheader": "current temperature at the station", "y_axis_format": ".1f"}),
     "high": chart("Today: high (°F)", BIG, ATS, {
-        "metric": m("MAX(today_high_f)", "°F"), "subheader": "today's high, so far or forecast", "y_axis_format": ".1f"}),
+        "metric": m("MAX(today_high_f)", "°F"), "subheader": "today's high so far, or the forecast high", "y_axis_format": ".1f"}),
     "vs_normal": chart("Today: high vs normal (°F)", BIG, ATS, {
         "metric": m("AVG(high_vs_normal_f)", "°F"), "subheader": "vs the 1991-2020 average high for this date",
         "y_axis_format": "+.1f"}),
@@ -298,7 +311,7 @@ station = {   # follow a click on the station map (Central Park until then)
         "metric": m("MAX(last_year_this_warm)", "year"), "subheader": "last year this date was at least as warm (none: a record)",
         "y_axis_format": "d"}),
     "precip": chart("Today: precipitation (in)", BIG, ATS, {
-        "metric": m("MAX(precip_today_in)", "in"), "subheader": "precipitation today, so far or forecast",
+        "metric": m("MAX(precip_today_in)", "in"), "subheader": "rain and melted snow today, so far or forecast",
         "y_axis_format": ".2f"}),
     "records": chart("Today: the records for this date", "table", RECS, {**T_RAW,
         "all_columns": [col("record", "Record"), col("format('%.1f %s', value, unit)", "Value"), col("year", "Year"),
@@ -440,8 +453,9 @@ d2 = dashboard("Weather by location", "weather-by-location", [
                   parents=["NATIVE_FILTER-state"]),
 ])
 NOTE = ("### Today's weather, against every year on record\n"
-        "Live readings from [Open-Meteo](https://open-meteo.com) for the 1,218 stations of NOAA's US Historical "
-        "Climatology Network, each compared with its own history for today's date, some going back to the 1860s. "
+        "Today's numbers are live weather at each of the 1,218 stations of NOAA's US Historical Climatology Network, "
+        "from [Open-Meteo](https://open-meteo.com)'s free weather API (NOAA publishes its own readings a day or two late), "
+        "each compared with the station's own history for today's date, some going back to the 1860s. "
         "**Hover over a station on the map, click it** and the second half of the page is about that station "
         "(Central Park until you do; click it again to clear). Normal means the 1991-2020 average for this date; in the record "
         "watch, the margin is how far today is from the record (negative: a new record). Updated every four hours. "
