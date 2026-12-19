@@ -140,25 +140,39 @@ fig.update_traces(marker={"sizemode": "diameter", "sizeref": state_decade["size"
 fig.update_layout(legend={"font": {"size": 10}, "itemsizing": "constant"})
 fig.show()"""),
 
-    new_markdown_cell("""## 3. Animated map: 1,218 stations warming
-Every station of the network on a map, coloured by its average anomaly over the decade: blue below the 1991-2020
-normal, red above. OpenStreetMap tiles, no access token (the 2020 version used Mapbox)."""),
+    new_markdown_cell("""## 3. Animated map: 945 stations against their own early 1900s
+Every station with at least ten years of complete months in 1901-1930 (945 of the network's 1,218; the period was also
+the first official climate normal), coloured by how much warmer or cooler each decade is than the station's own
+1901-1930 average: blue cooler, red warmer. Month by month (each month against the same calendar month in 1901-1930,
+then averaged over the decade), so a missing month doesn't tilt a decade. The 1900s to 1920s sit near zero by design.
+OpenStreetMap tiles, no access token (the 2020 version used Mapbox)."""),
     new_code_cell("""station_decade = q(\"\"\"
+    WITH m AS (
+      SELECT station_id, year, month, tavg_f FROM station_monthly WHERE temp_days >= 25 AND tavg_f IS NOT NULL),
+    base AS (                                   -- each station's 1901-1930 average for each calendar month
+      SELECT station_id, month, avg(tavg_f) AS base_f, count(*) AS n FROM m WHERE year BETWEEN 1901 AND 1930
+      GROUP BY station_id, month),
+    ok AS (                                     -- stations with all twelve months and 10+ years of them in 1901-1930
+      SELECT station_id FROM base GROUP BY station_id HAVING count(*) = 12 AND sum(n) >= 120)
     SELECT s.station_id, s.name, s.state, s.latitude, s.longitude, (m.year DIV 10) * 10 AS decade,
-           avg(m.tavg_anomaly_f) AS anomaly_f, count(m.tavg_anomaly_f) AS months
-    FROM station_monthly m JOIN dim_station s ON s.station_id = m.station_id
+           avg(m.tavg_f - b.base_f) AS warming_f, count(*) AS months
+    FROM m JOIN base b ON b.station_id = m.station_id AND b.month = m.month
+           JOIN ok ON ok.station_id = m.station_id
+           JOIN dim_station s ON s.station_id = m.station_id
     WHERE m.year BETWEEN 1900 AND 2025
     GROUP BY s.station_id, s.name, s.state, s.latitude, s.longitude, (m.year DIV 10) * 10
-    HAVING count(m.tavg_anomaly_f) >= 60\"\"\")
+    HAVING count(*) >= 60\"\"\")
 station_decade = station_decade.sort_values(["decade", "station_id"])
 station_decade["decade_label"] = station_decade.decade.astype(int).astype(str) + "s"
 station_decade["label"] = station_decade.state + " - " + station_decade.name
-fig = px.scatter_map(station_decade, lat="latitude", lon="longitude", color="anomaly_f", hover_name="label",
-                     hover_data={"anomaly_f": ":+.2f", "latitude": False, "longitude": False, "decade_label": False},
+print(station_decade.station_id.nunique(), "stations;", "median warming by decade (°F):",
+      station_decade.groupby("decade_label").warming_f.median().round(2).to_dict())
+fig = px.scatter_map(station_decade, lat="latitude", lon="longitude", color="warming_f", hover_name="label",
+                     hover_data={"warming_f": ":+.2f", "latitude": False, "longitude": False, "decade_label": False},
                      animation_frame="decade_label", color_continuous_scale="RdBu_r", range_color=[-3, 3],
                      zoom=2.9, center={"lat": 39, "lon": -97}, map_style="white-bg", height=640,
-                     labels={"anomaly_f": "°F vs normal", "decade_label": "decade"},
-                     title="Every station's decade against the 1991-2020 normal")
+                     labels={"warming_f": "°F vs its 1901-1930", "decade_label": "decade"},
+                     title="Every station's decade against its own 1901-1930 average")
 fig.update_traces(marker={"size": 7, "opacity": 0.85})
 # OpenStreetMap's tiles as an explicit layer on today's address (the built-in "open-street-map" style got a 403)
 fig.update_layout(map_layers=[{"below": "traces", "sourcetype": "raster", "sourceattribution": "© OpenStreetMap contributors",
