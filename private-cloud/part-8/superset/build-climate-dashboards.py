@@ -293,9 +293,9 @@ def col(sql, label):
     return {"expressionType": "SQL", "sqlExpression": sql, "label": label}
 
 
-# OpenStreetMap's own tiles: no key, and already in Superset's default CSP (connect-src). CARTO's dark tiles, the first
-# choice, now answer keyless sites with an "API KEY REQUIRED" tile (2026-12-18).
-BASE_MAP = "tile://https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+# Esri's World Light Gray Canvas: no key, few labels, so the coloured stations stand out (its server is added to the
+# CSP in superset-values.yaml). Before: OpenStreetMap; CARTO now answers keyless sites with "API KEY REQUIRED".
+BASE_MAP = "tile://https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}"
 T_RAW = {"query_mode": "raw", "include_search": False, "show_cell_bars": False}   # no in-cell bars: years aren't amounts
 BIG = "big_number_total"
 station = {   # follow a click on the station map (Central Park until then)
@@ -328,7 +328,7 @@ us = {   # the whole country: outside the State and Station filters
         "spatial": {"type": "latlong", "lonCol": "longitude", "latCol": "latitude"},
         "mapbox_style": BASE_MAP, "autozoom": False,
         "viewport": {"longitude": -96.5, "latitude": 38.6, "zoom": 3.35, "bearing": 0, "pitch": 0},
-        "point_radius_fixed": {"type": "fix", "value": 22000}, "point_unit": "square_m", "min_radius": 3, "max_radius": 9,
+        "point_radius_fixed": {"type": "fix", "value": 30000}, "point_unit": "square_m", "min_radius": 6, "max_radius": 14,
         "multiplier": 1, "dimension": "vs_normal_band", "color_scheme": "supersetColors",
         "tooltip_contents": [{"item_type": "column", "column_name": c, "verbose_name": v} for c, v in (
             ("station_label", "Station"), ("tip_high", "Today's high"), ("tip_vs_normal", "High vs normal"),
@@ -464,7 +464,7 @@ NOTE = ("### Today's weather, against every year on record\n"
         "**Hover over a station on the map, click it** and the second half of the page is about that station "
         "(Central Park until you do; click it again to clear). Normal means the 1991-2020 average for this date; in the record "
         "watch, the margin is how far today is from the record (negative: a new record). Updated every four hours. "
-        "Map &copy; [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.")
+        "Map tiles &copy; Esri, HERE, Garmin, &copy; [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.")
 STATION = [station[k] for k in station]
 d3 = dashboard("Today in weather history", "today", [
     [(NOTE, 12, 16)],

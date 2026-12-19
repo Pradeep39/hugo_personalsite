@@ -84,6 +84,14 @@ configOverrides:
     # dashboard and its datasets. No PUBLIC_ROLE_LIKE: the role is built explicitly, not copied from Gamma.
     AUTH_ROLE_PUBLIC = "Public"
     PUBLIC_ROLE_LIKE = None
+
+    # The Today map's tiles: Esri's World Light Gray Canvas (no key), so the coloured stations stand out. Superset's
+    # default CSP allows OpenStreetMap and CARTO; add Esri's tile server to it (deck.gl fetches tiles: connect-src).
+    import copy
+    from superset.config import TALISMAN_CONFIG as _DEFAULT_TALISMAN
+    TALISMAN_CONFIG = copy.deepcopy(_DEFAULT_TALISMAN)
+    for _d in ("connect-src", "img-src"):
+        TALISMAN_CONFIG["content_security_policy"][_d] = list(TALISMAN_CONFIG["content_security_policy"].get(_d, [])) + ["https://server.arcgisonline.com"]
 supersetNode:
   resources:              # 1.5Gi was OOMKilled 2026-12-18 (public dashboard + an admin script in the same pod)
     requests: {cpu: 200m, memory: 1Gi}
