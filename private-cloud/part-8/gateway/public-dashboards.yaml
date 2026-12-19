@@ -17,11 +17,11 @@ spec:
   privateKey: {algorithm: ECDSA, size: 256}
   issuerRef: {name: letsencrypt-prod, kind: Issuer}     # the lakehouse Issuer from 50-lakehouse-uis.yaml
 ---
-# The bare hostname: a tiny page that opens the dashboard in standalone mode (no Superset menus). A redirect can't
-# add the ?standalone query string, so Envoy answers it directly.
+# Short paths. /today opens the dashboard in standalone mode (no Superset menus): a redirect can't add the ?standalone
+# query string, so Envoy answers with a tiny page that forwards there. The bare hostname is an index of the dashboards.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: HTTPRouteFilter
-metadata: {name: dashboards-home, namespace: lakehouse}
+metadata: {name: dashboards-today, namespace: lakehouse}
 spec:
   directResponse:
     statusCode: 200
@@ -33,6 +33,29 @@ spec:
         <meta http-equiv="refresh" content="0; url=/superset/dashboard/today/?standalone=1">
         <script>location.replace("/superset/dashboard/today/?standalone=1")</script></head>
         <body><a href="/superset/dashboard/today/?standalone=1">Today in weather history</a></body></html>
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata: {name: dashboards-home, namespace: lakehouse}
+spec:
+  directResponse:
+    statusCode: 200
+    contentType: text/html; charset=utf-8
+    body:
+      type: Inline
+      inline: |
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Dashboards · pradeepr.cloud</title><style>
+        body{margin:0;min-height:100vh;background:#0d1626;color:#e8edf5;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;display:grid;place-items:center}
+        main{max-width:640px;padding:32px} h1{font-size:28px;margin:0 0 4px} p{color:#9aa7ba;margin:0 0 24px}
+        a.card{display:block;padding:18px 22px;border:1px solid #2b3a52;border-radius:12px;background:#142035;color:inherit;text-decoration:none}
+        a.card:hover{border-color:#5b8def} a.card b{display:block;font-size:19px} a.card span{color:#9aa7ba}
+        footer{margin-top:28px;font-size:13px;color:#6f7d92} footer a{color:#9aa7ba}
+        </style></head><body><main>
+        <h1>Dashboards</h1><p>Public, read-only dashboards from a private cloud of Raspberry Pis.</p>
+        <a class="card" href="/today"><b>Today in weather history</b><span>Today's weather at 1,218 US stations against every year on record for today's date.</span></a>
+        <footer>Data: NOAA GHCN-Daily (US HCN), Open-Meteo. Built on the lakehouse described at <a href="https://pradeepr.cloud">pradeepr.cloud</a>.</footer>
+        </main></body></html>
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -47,6 +70,12 @@ spec:
     filters:
     - type: ExtensionRef
       extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: dashboards-home}
+  - matches:
+    - path: {type: Exact, value: /today}
+    - path: {type: Exact, value: /today/}
+    filters:
+    - type: ExtensionRef
+      extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: dashboards-today}
   # the page, its assets and the read-only APIs it calls
   - matches:
     - {method: GET, path: {type: PathPrefix, value: /superset/dashboard/today}}
