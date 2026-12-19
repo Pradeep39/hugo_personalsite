@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Build "Private Cloud 8a. Animated Climate Charts with Plotly.ipynb": the 2020 COVID-19 visualizations (a racing
+bar chart, an animated bubble chart, an animated map, a five-dimension 3D bubble chart; LinkedIn, "Visualize/Analyze
+progression of COVID-19", parts 1 and 2) remade with Plotly on the NOAA lakehouse, read through Spark Connect.
+
+  python3 plotly_climate_8a.py      # writes ../Private Cloud 8a. Animated Climate Charts with Plotly.ipynb (no outputs)
+
+Execute it where the Spark Connect server is reachable (JupyterHub, or a pod in the cluster) to save the charts.
+"""
+import os
+
+import nbformat
+from nbformat.v4 import new_code_cell, new_markdown_cell, new_notebook
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "Private Cloud 8a. Animated Climate Charts with Plotly.ipynb")
+
+cells = [
+    new_markdown_cell("""# Private Cloud 8a. Animated Climate Charts with Plotly
+A companion to Part 8 of *Build a Private Cloud with System on Chips*. In 2020 I followed the progression of COVID-19
+with animated charts in JupyterLab: a racing bar chart, an animated bubble chart, an animated map and a five-dimension
+bubble chart. This notebook builds the same four on 130 years of US weather, from the lakehouse's gold tables
+(NOAA GHCN-Daily, US Historical Climatology Network), queried with Spark through the lakehouse's Spark Connect
+server: the notebook needs only a Python client, and the executors it asks for run in the cluster at interactive
+priority, taking CPU from batch pipelines by partial preemption if they must.
+
+Every chart plays: press ▶ under it, or drag the slider. *Anomaly* is the difference from the 1991-2020 normal."""),
+    new_markdown_cell("## Setup\nPlotly for the charts and the Spark Connect client (pure Python, no Java). `q()` runs Spark SQL on the lakehouse and returns a pandas DataFrame."),
+    new_code_cell("""%pip install -q "plotly>=6" "pyspark-client>=4.1,<4.2" pandas pyarrow"""),
+    new_code_cell("""import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import plotly.io as pio
+from pyspark.sql import SparkSession
+
+pio.renderers.default = "notebook_connected"      # small outputs: plotly.js comes from its CDN
+pio.templates.default = "plotly_white"
+
+
+# the lakehouse's Spark Connect server (lakehouse/spark-connect): its default catalog is the Iceberg catalog "lake"
+spark = SparkSession.builder.remote("sc://spark-connect.lakehouse.svc:15002").getOrCreate()
+spark.sql("USE noaa_gold")
+
+
+def q(sql):
+    \"\"\"Run Spark SQL on the lakehouse (schema noaa_gold) and return a pandas DataFrame.\"\"\"
+    return spark.sql(sql).toPandas()
+
+
+REGION = {  # US Census regions, for the bubbles' colours
+    **dict.fromkeys("CT ME MA NH RI VT NJ NY PA".split(), "Northeast"),
+    **dict.fromkeys("IL IN MI OH WI IA KS MN MO NE ND SD".split(), "Midwest"),
+    **dict.fromkeys("DE FL GA MD NC SC VA DC WV AL KY MS TN AR LA OK TX".split(), "South"),
+    **dict.fromkeys("AZ CO ID MT NV NM UT WY AK CA HI OR WA".split(), "West"),
+}"""),
+
+    new_markdown_cell("""## 1. Racing bar chart: the warmest states
+The ten states furthest above their 1991-2020 normal, year by year from 1904, using each state's 10-year average so the
+race follows the trend rather than single hot or cold years (`noaa_gold.state_annual`, contiguous US). Each bar keeps
+its state's colour as it climbs or falls."""),
+    new_code_cell("""race = q(\"\"\"
+    SELECT state, state_name, year,
+           avg(tavg_anomaly_f) OVER (PARTITION BY state ORDER BY year ROWS BETWEEN 9 PRECEDING AND CURRENT ROW) AS anom10
+    FROM state_annual
+    WHERE state NOT IN ('AK', 'HI') AND year BETWEEN 1895 AND 2025\"\"\")
+race = race[race.year >= 1904].dropna()
+race["rank"] = race.groupby("year")["anom10"].rank(ascending=False, method="first")
+top = race[race["rank"] <= 10].sort_values(["year", "rank"])
+colors = px.colors.qualitative.Dark24 + px.colors.qualitative.Light24
+color_of = {s: colors[i % len(colors)] for i, s in enumerate(sorted(top.state.unique()))}
+
+
+def bars(df):
+    return go.Bar(x=df.anom10, y=df["rank"], orientation="h", text=df.state_name, textposition="inside",
+                  insidetextanchor="end", marker_color=[color_of[s] for s in df.state],
+                  hovertemplate="%{text}: %{x:+.2f} °F<extra></extra>")
+
+
+years = sorted(top.year.unique())
+fig = go.Figure(data=[bars(top[top.year == years[0]])],
+                frames=[go.Frame(data=[bars(top[top.year == y])], name=str(y),
+                                 layout=go.Layout(title_text=f"The 10 warmest states, 10-year average to {y}"))
+                        for y in years])
+lo, hi = top.anom10.min(), top.anom10.max()
+fig.update_layout(
+    title=f"The 10 warmest states, 10-year average to {years[0]}", height=560,
+    xaxis=dict(title="°F above or below the 1991-2020 normal", range=[min(lo, 0) - 0.2, hi + 0.3]),
+    yaxis=dict(autorange="reversed", showticklabels=False, title=""),
+    updatemenus=[dict(type="buttons", x=0, y=-0.12, xanchor="left", buttons=[
+        dict(label="▶ Play", method="animate", args=[None, {"frame": {"duration": 220, "redraw": True},
+                                                            "transition": {"duration": 180}, "fromcurrent": True}]),
+        dict(label="❚❚ Pause", method="animate", args=[[None], {"frame": {"duration": 0}, "mode": "immediate"}])])],
+    sliders=[dict(active=0, y=-0.05, currentvalue={"prefix": "Year "}, steps=[
+        dict(label=str(y), method="animate", args=[[str(y)], {"frame": {"duration": 0, "redraw": True}, "mode": "immediate"}])
+        for y in years])])
+fig.show()"""),
+
+    new_markdown_cell("""## 2. Animated bubble chart: every state, decade by decade
+Each bubble is a state: its average daily high across the horizontal axis, its average yearly precipitation up the
+vertical one, its average yearly snowfall as the bubble's size, its region as the colour. Station-years count only with
+all twelve months reported (`noaa_gold.station_monthly`)."""),
+    new_code_cell("""state_decade = q(\"\"\"
+    WITH station_year AS (
+      SELECT m.station_id, s.state, s.state_name, m.year,
+             avg(m.tmax_avg_f) AS high_f, sum(m.prcp_in) AS prcp_in, sum(m.snow_in) AS snow_in, count(*) AS months
+      FROM station_monthly m JOIN dim_station s ON s.station_id = m.station_id
+      WHERE m.year BETWEEN 1900 AND 2019 AND m.temp_days >= 25 AND m.prcp_days >= 25
+      GROUP BY m.station_id, s.state, s.state_name, m.year)
+    SELECT state, state_name, (year DIV 10) * 10 AS decade, avg(high_f) AS high_f, avg(prcp_in) AS prcp_in,
+           avg(coalesce(snow_in, 0)) AS snow_in, count(DISTINCT station_id) AS stations
+    FROM station_year WHERE months = 12
+    GROUP BY state, state_name, (year DIV 10) * 10\"\"\")
+state_decade["region"] = state_decade.state.map(REGION)
+state_decade = state_decade.dropna().sort_values(["decade", "state"])
+state_decade["decade_label"] = state_decade.decade.astype(int).astype(str) + "s"
+fig = px.scatter(state_decade, x="high_f", y="prcp_in", size="snow_in", color="region", hover_name="state_name",
+                 animation_frame="decade_label", animation_group="state", size_max=45,
+                 range_x=[state_decade.high_f.min() - 2, state_decade.high_f.max() + 2],
+                 range_y=[0, state_decade.prcp_in.max() * 1.1],
+                 labels={"high_f": "average daily high (°F)", "prcp_in": "precipitation per year (in)",
+                         "snow_in": "snow per year (in)", "decade_label": "decade", "region": "region"},
+                 hover_data={"snow_in": ":.0f", "stations": True, "high_f": ":.1f", "prcp_in": ":.1f"},
+                 title="Every state, decade by decade: warmth, rain and snow", height=620)
+fig.show()"""),
+
+    new_markdown_cell("""## 3. Animated map: 1,218 stations warming
+Every station of the network on a map, coloured by its average anomaly over the decade: blue below the 1991-2020
+normal, red above. OpenStreetMap tiles, no access token (the 2020 version used Mapbox)."""),
+    new_code_cell("""station_decade = q(\"\"\"
+    SELECT s.station_id, s.name, s.state, s.latitude, s.longitude, (m.year DIV 10) * 10 AS decade,
+           avg(m.tavg_anomaly_f) AS anomaly_f, count(m.tavg_anomaly_f) AS months
+    FROM station_monthly m JOIN dim_station s ON s.station_id = m.station_id
+    WHERE m.year BETWEEN 1900 AND 2025
+    GROUP BY s.station_id, s.name, s.state, s.latitude, s.longitude, (m.year DIV 10) * 10
+    HAVING count(m.tavg_anomaly_f) >= 60\"\"\")
+station_decade = station_decade.sort_values(["decade", "station_id"])
+station_decade["decade_label"] = station_decade.decade.astype(int).astype(str) + "s"
+station_decade["label"] = station_decade.state + " - " + station_decade.name
+fig = px.scatter_map(station_decade, lat="latitude", lon="longitude", color="anomaly_f", hover_name="label",
+                     hover_data={"anomaly_f": ":+.2f", "latitude": False, "longitude": False, "decade_label": False},
+                     animation_frame="decade_label", color_continuous_scale="RdBu_r", range_color=[-3, 3],
+                     zoom=2.9, center={"lat": 39, "lon": -97}, map_style="open-street-map", height=640,
+                     labels={"anomaly_f": "°F vs normal", "decade_label": "decade"},
+                     title="Every station's decade against the 1991-2020 normal")
+fig.update_traces(marker={"size": 7, "opacity": 0.85})
+fig.show()"""),
+
+    new_markdown_cell("""## 4. Five dimensions at once
+The 2020 article's last chart put five dimensions in one animation: three axes, the bubble's size and time. Here: a
+state's average high, precipitation and snowfall on the three axes, how many stations it has as the size, its region as
+the colour, and the decade as the animation. Drag to turn the cube."""),
+    new_code_cell("""fig = px.scatter_3d(state_decade, x="high_f", y="prcp_in", z="snow_in", size="stations", color="region",
+                    hover_name="state_name", animation_frame="decade_label", animation_group="state", size_max=40,
+                    range_x=[state_decade.high_f.min() - 2, state_decade.high_f.max() + 2],
+                    range_y=[0, state_decade.prcp_in.max() * 1.1], range_z=[0, state_decade.snow_in.max() * 1.1],
+                    labels={"high_f": "high (°F)", "prcp_in": "precipitation (in)", "snow_in": "snow (in)",
+                            "decade_label": "decade", "stations": "stations"},
+                    title="Five dimensions: warmth, rain, snow, stations, decades", height=680)
+fig.show()"""),
+    new_markdown_cell("""---
+Data: NOAA GHCN-Daily, US Historical Climatology Network, refined into bronze, silver and gold Iceberg tables on RustFS
+(Part 7) and queried with Spark Connect (Part 8). Map tiles © OpenStreetMap contributors."""),
+]
+
+nb = new_notebook(cells=cells)
+nb.metadata = {"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"},
+               "language_info": {"name": "python"}}
+nbformat.write(nb, os.path.abspath(OUT))
+print(os.path.abspath(OUT))
