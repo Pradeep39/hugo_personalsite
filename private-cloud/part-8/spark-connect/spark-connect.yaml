@@ -1,0 +1,115 @@
+# Spark Connect for the notebooks (prototype, 2026-12-19): Spark Connect served from an ordinary SparkApplication,
+# because Kueue 0.21 has no integration for the operator's SparkConnect resource (sparkconnects.sparkoperator.k8s.io)
+# but manages SparkApplications: this one is elastic (Dynamic Allocation, workload slices) and runs at Trino's
+# priority, "interactive" (1000). It is the Connect plugin in a small Python app (connect_server.py): spark-submit
+# refuses SparkConnectServer as a main class in cluster mode on Kubernetes ("supported only for YARN"). It runs in the same ClusterQueue as the batch pipelines ("batch", 100). When a notebook's
+# query needs executors the pipelines hold, Kueue preempts within the queue (withinClusterQueue: LowerPriority) and,
+# the pipelines being partial-preemption apps, takes only their youngest executors.
+#
+# Notebooks connect with the pure-Python client (no Java):  pip install "pyspark-client==4.1.*"
+#   from pyspark.sql import SparkSession
+#   spark = SparkSession.builder.remote("sc://spark-connect.lakehouse.svc:15002").getOrCreate()
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: spark-connect
+  namespace: lakehouse
+  labels:
+    kueue.x-k8s.io/queue-name: spark
+    kueue.x-k8s.io/priority-class: interactive
+  annotations:
+    kueue.x-k8s.io/elastic-job: 'true'
+    kueue.x-k8s.io/partial-preemption: 'true'
+spec:
+  type: Python
+  mode: cluster
+  pythonVersion: '3'
+  sparkVersion: 4.1.4
+  image: spark:4.1.4-scala2.13-java21-python3-ubuntu
+  imagePullPolicy: IfNotPresent
+  mainApplicationFile: local:///opt/connect/connect_server.py
+  restartPolicy:
+    type: OnFailure
+    onFailureRetries: 3
+    onFailureRetryInterval: 30
+    onSubmissionFailureRetries: 3
+    onSubmissionFailureRetryInterval: 30
+  sparkConf:
+    spark.plugins: org.apache.spark.sql.connect.SparkConnectPlugin
+    spark.connect.grpc.binding.port: '15002'
+    spark.jars.packages: org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0,org.apache.iceberg:iceberg-aws-bundle:1.12.0,org.apache.hadoop:hadoop-aws:3.4.2,software.amazon.awssdk:s3-transfer-manager:2.54.17,software.amazon.awssdk:apache-client:2.54.17
+    spark.jars.excludes: software.amazon.awssdk:bundle
+    spark.jars.ivy: /tmp/ivy
+    spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+    spark.sql.catalog.lake: org.apache.iceberg.spark.SparkCatalog
+    spark.sql.catalog.lake.type: rest
+    spark.sql.catalog.lake.uri: http://rustfs-svc.rustfs.svc:9000/iceberg
+    spark.sql.catalog.lake.warehouse: lakehouse
+    spark.sql.catalog.lake.prefix: lakehouse
+    spark.sql.catalog.lake.rest.sigv4-enabled: 'true'
+    spark.sql.catalog.lake.rest.signing-name: s3
+    spark.sql.catalog.lake.rest.signing-region: us-east-1
+    spark.sql.catalog.lake.io-impl: org.apache.iceberg.aws.s3.S3FileIO
+    spark.sql.catalog.lake.s3.endpoint: http://rustfs-svc.rustfs.svc:9000
+    spark.sql.catalog.lake.s3.path-style-access: 'true'
+    spark.sql.defaultCatalog: lake
+    spark.hadoop.fs.s3a.endpoint: http://rustfs-svc.rustfs.svc:9000
+    spark.hadoop.fs.s3a.endpoint.region: us-east-1
+    spark.hadoop.fs.s3a.path.style.access: 'true'
+    spark.hadoop.fs.s3a.connection.ssl.enabled: 'false'
+    spark.hadoop.fs.s3a.aws.credentials.provider: software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider
+    spark.sql.shuffle.partitions: '24'
+    # executors only while a notebook runs something: Dynamic Allocation from zero, back to zero a minute after
+    spark.dynamicAllocation.shuffleTracking.enabled: 'true'
+    # shuffle tracking keeps an executor while it holds shuffle data, by default forever: let it go after 2 minutes,
+    # so an idle notebook session gives the cluster back (found in the first test: 6 executors stayed after the query)
+    spark.dynamicAllocation.shuffleTracking.timeout: 120s
+    spark.dynamicAllocation.executorIdleTimeout: 60s
+    spark.dynamicAllocation.schedulerBacklogTimeout: 2s
+    spark.decommission.enabled: 'true'
+    spark.storage.decommission.enabled: 'true'
+    spark.storage.decommission.shuffleBlocks.enabled: 'true'
+    spark.storage.decommission.rddBlocks.enabled: 'true'
+  volumes:
+  - name: connect
+    configMap: {name: spark-connect}
+  driver:
+    cores: 1
+    memory: 2g
+    serviceAccount: spark-operator-spark
+    labels: {app.kubernetes.io/name: spark-connect}
+    volumeMounts: [{name: connect, mountPath: /opt/connect}]
+    envFrom:
+    - secretRef:
+        name: lakehouse-s3
+    env:
+    - name: AWS_REGION
+      value: us-east-1
+  executor:
+    cores: 1
+    memory: 1600m
+    envFrom:
+    - secretRef:
+        name: lakehouse-s3
+    env:
+    - name: AWS_REGION
+      value: us-east-1
+    terminationGracePeriodSeconds: 120
+  dynamicAllocation:
+    enabled: true
+    initialExecutors: 0
+    minExecutors: 0
+    # at most 4: what partial preemption can always free on the Pis' 7 CPU (this driver 1, a pipeline's driver 1 and
+    # its floor of 1 executor stay). Asking for more makes Kueue evict the whole pipeline (seen in the first test).
+    maxExecutors: 4
+---
+# The notebooks' address: sc://spark-connect.lakehouse.svc:15002 (the driver pod serves Spark Connect)
+apiVersion: v1
+kind: Service
+metadata:
+  name: spark-connect
+  namespace: lakehouse
+spec:
+  selector: {app.kubernetes.io/name: spark-connect, spark-role: driver}
+  ports:
+  - {name: grpc, port: 15002, targetPort: 15002}
