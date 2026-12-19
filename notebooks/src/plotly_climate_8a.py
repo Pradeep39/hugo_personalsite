@@ -70,8 +70,9 @@ color_of = {s: colors[i % len(colors)] for i, s in enumerate(sorted(top.state.un
 
 
 def bars(df):
-    return go.Bar(x=df.anom10, y=df["rank"], orientation="h", text=df.state_name, textposition="inside",
-                  insidetextanchor="end", marker_color=[color_of[s] for s in df.state],
+    return go.Bar(x=df.anom10, y=df["rank"], orientation="h", text=df.state_name.str.title(),
+                  texttemplate="%{text}  %{x:+.2f} °F", textposition="outside", cliponaxis=False,
+                  textfont={"size": 13}, marker_color=[color_of[s] for s in df.state],
                   hovertemplate="%{text}: %{x:+.2f} °F<extra></extra>")
 
 
@@ -82,14 +83,14 @@ fig = go.Figure(data=[bars(top[top.year == years[0]])],
                         for y in years])
 lo, hi = top.anom10.min(), top.anom10.max()
 fig.update_layout(
-    title=f"The 10 warmest states, 10-year average to {years[0]}", height=560,
-    xaxis=dict(title="°F above or below the 1991-2020 normal", range=[min(lo, 0) - 0.2, hi + 0.3]),
+    title=f"The 10 warmest states, 10-year average to {years[0]}", height=600, margin={"b": 150, "r": 40},
+    xaxis=dict(title="°F above or below the 1991-2020 normal", range=[min(lo, 0) - 1.6, hi + 1.6]),
     yaxis=dict(autorange="reversed", showticklabels=False, title=""),
-    updatemenus=[dict(type="buttons", x=0, y=-0.12, xanchor="left", buttons=[
+    updatemenus=[dict(type="buttons", direction="left", x=0, y=-0.38, xanchor="left", yanchor="top", buttons=[
         dict(label="▶ Play", method="animate", args=[None, {"frame": {"duration": 220, "redraw": True},
                                                             "transition": {"duration": 180}, "fromcurrent": True}]),
         dict(label="❚❚ Pause", method="animate", args=[[None], {"frame": {"duration": 0}, "mode": "immediate"}])])],
-    sliders=[dict(active=0, y=-0.05, currentvalue={"prefix": "Year "}, steps=[
+    sliders=[dict(active=0, y=-0.12, yanchor="top", currentvalue={"prefix": "Year "}, steps=[
         dict(label=str(y), method="animate", args=[[str(y)], {"frame": {"duration": 0, "redraw": True}, "mode": "immediate"}])
         for y in years])])
 fig.show()"""),
