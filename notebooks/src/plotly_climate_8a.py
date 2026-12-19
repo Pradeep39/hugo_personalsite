@@ -18,7 +18,7 @@ cells = [
     new_markdown_cell("""# Private Cloud 8a. Animated Climate Charts with Plotly
 A companion to Part 8 of *Build a Private Cloud with System on Chips*. In 2020 I followed the progression of COVID-19
 with animated charts in JupyterLab: a racing bar chart, an animated bubble chart, an animated map and a five-dimension
-bubble chart. This notebook builds the same four on 130 years of US weather, from the lakehouse's gold tables
+bubble chart (here it has six). This notebook builds the same four on 130 years of US weather, from the lakehouse's gold tables
 (NOAA GHCN-Daily, US Historical Climatology Network), queried with Spark through the lakehouse's Spark Connect
 server: the notebook needs only a Python client, and the executors it asks for run in the cluster at interactive
 priority, taking CPU from batch pipelines by partial preemption if they must.
@@ -96,31 +96,48 @@ fig.update_layout(
 fig.show()"""),
 
     new_markdown_cell("""## 2. Animated bubble chart: every state, decade by decade
-Each bubble is a state: its average daily high across the horizontal axis, its average yearly precipitation up the
-vertical one, its average yearly snowfall as the bubble's size, its region as the colour. Station-years count only with
-all twelve months reported (`noaa_gold.station_monthly`)."""),
+Each bubble is a state, in its own colour: its average daily high across, its average yearly precipitation up (rain
+and melted snow together), and its size **how much warmer the state is than in its first decade on record** (the
+1900s for almost every state). The bubble's diameter grows in a straight line with that warming, so every 0.1 °F adds
+the same width at any size and a decade cooler than the state's first one is visibly smaller; the exact value is in the
+hover. Station-years count only with all twelve months reported
+(`noaa_gold.station_monthly`). Click a state in the legend to hide it, double-click to see it alone."""),
     new_code_cell("""state_decade = q(\"\"\"
     WITH station_year AS (
-      SELECT m.station_id, s.state, s.state_name, m.year,
-             avg(m.tmax_avg_f) AS high_f, sum(m.prcp_in) AS prcp_in, sum(m.snow_in) AS snow_in, count(*) AS months
+      SELECT m.station_id, s.state, s.state_name, m.year, avg(m.tmax_avg_f) AS high_f, avg(m.tavg_f) AS tavg_f,
+             sum(m.prcp_in) AS prcp_in, sum(coalesce(m.snow_in, 0)) AS snow_in, count(*) AS months
       FROM station_monthly m JOIN dim_station s ON s.station_id = m.station_id
       WHERE m.year BETWEEN 1900 AND 2019 AND m.temp_days >= 25 AND m.prcp_days >= 25
       GROUP BY m.station_id, s.state, s.state_name, m.year)
-    SELECT state, state_name, (year DIV 10) * 10 AS decade, avg(high_f) AS high_f, avg(prcp_in) AS prcp_in,
-           avg(coalesce(snow_in, 0)) AS snow_in, count(DISTINCT station_id) AS stations
+    SELECT state, state_name, (year DIV 10) * 10 AS decade, avg(high_f) AS high_f, avg(tavg_f) AS tavg_f,
+           avg(prcp_in) AS prcp_in, avg(snow_in) AS snow_in, count(DISTINCT station_id) AS stations
     FROM station_year WHERE months = 12
     GROUP BY state, state_name, (year DIV 10) * 10\"\"\")
-state_decade["region"] = state_decade.state.map(REGION)
-state_decade = state_decade.dropna().sort_values(["decade", "state"])
+state_decade = state_decade.dropna().sort_values(["state", "decade"])
+# warming: the decade's average temperature against the state's first decade on record
+first = state_decade.groupby("state")["tavg_f"].transform("first")
+state_decade["warming_f"] = state_decade.tavg_f - first
+# bubble DIAMETER grows linearly with warming, from the coolest state-decade in the data: every 0.1 °F adds the same
+# width at any size, and a decade cooler than the state's first one is visibly smaller rather than clipped
+state_decade["size"] = state_decade.warming_f - state_decade.warming_f.min() + 0.2
+state_decade["state_title"] = state_decade.state_name.str.title()
 state_decade["decade_label"] = state_decade.decade.astype(int).astype(str) + "s"
-fig = px.scatter(state_decade, x="high_f", y="prcp_in", size="snow_in", color="region", hover_name="state_name",
-                 animation_frame="decade_label", animation_group="state", size_max=45,
+state_decade = state_decade.sort_values(["decade", "state"])
+STATE_COLORS = px.colors.qualitative.Dark24 + px.colors.qualitative.Light24      # 48 distinct colours, one per state
+states = sorted(state_decade.state_title.unique())
+color_map = {st: STATE_COLORS[i % len(STATE_COLORS)] for i, st in enumerate(states)}
+fig = px.scatter(state_decade, x="high_f", y="prcp_in", size="size", color="state_title", hover_name="state_title",
+                 animation_frame="decade_label", animation_group="state", size_max=42, color_discrete_map=color_map,
+                 category_orders={"state_title": states},
                  range_x=[state_decade.high_f.min() - 2, state_decade.high_f.max() + 2],
                  range_y=[0, state_decade.prcp_in.max() * 1.1],
-                 labels={"high_f": "average daily high (°F)", "prcp_in": "precipitation per year (in)",
-                         "snow_in": "snow per year (in)", "decade_label": "decade", "region": "region"},
-                 hover_data={"snow_in": ":.0f", "stations": True, "high_f": ":.1f", "prcp_in": ":.1f"},
-                 title="Every state, decade by decade: warmth, rain and snow", height=620)
+                 labels={"high_f": "average daily high (°F)", "prcp_in": "precipitation per year (in, rain and melted snow)",
+                         "decade_label": "decade", "state_title": "state", "warming_f": "warmer than its first decade (°F)"},
+                 hover_data={"warming_f": ":+.2f", "high_f": ":.1f", "prcp_in": ":.1f", "stations": True, "size": False,
+                             "decade_label": False, "state_title": False},
+                 title="Every state, decade by decade (bubble size: how much warmer than its first decade)", height=680)
+fig.update_traces(marker={"sizemode": "diameter", "sizeref": state_decade["size"].max() / 46, "sizemin": 3})
+fig.update_layout(legend={"font": {"size": 10}, "itemsizing": "constant"})
 fig.show()"""),
 
     new_markdown_cell("""## 3. Animated map: 1,218 stations warming
@@ -148,17 +165,23 @@ fig.update_layout(map_layers=[{"below": "traces", "sourcetype": "raster", "sourc
                                "source": ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"]}])
 fig.show()"""),
 
-    new_markdown_cell("""## 4. Five dimensions at once
-The 2020 article's last chart put five dimensions in one animation: three axes, the bubble's size and time. Here: a
-state's average high, precipitation and snowfall on the three axes, how many stations it has as the size, its region as
-the colour, and the decade as the animation. Drag to turn the cube."""),
-    new_code_cell("""fig = px.scatter_3d(state_decade, x="high_f", y="prcp_in", z="snow_in", size="stations", color="region",
-                    hover_name="state_name", animation_frame="decade_label", animation_group="state", size_max=40,
+    new_markdown_cell("""## 4. Six dimensions at once
+The 2020 article's last chart put five dimensions in one animation; this one has six. A state's average daily high,
+its precipitation (rain and melted snow) and its snowfall (the depth of snow that fell, a different measure from the
+water in it) on the three axes; how much warmer it is than its first decade as the bubble, its diameter growing in a
+straight line with every 0.1 °F; its own colour; and the decade as the animation. Drag to turn the cube."""),
+    new_code_cell("""fig = px.scatter_3d(state_decade, x="high_f", y="prcp_in", z="snow_in", size="size", color="state_title",
+                    hover_name="state_title", animation_frame="decade_label", animation_group="state",
+                    color_discrete_map=color_map, category_orders={"state_title": states},
                     range_x=[state_decade.high_f.min() - 2, state_decade.high_f.max() + 2],
                     range_y=[0, state_decade.prcp_in.max() * 1.1], range_z=[0, state_decade.snow_in.max() * 1.1],
-                    labels={"high_f": "high (°F)", "prcp_in": "precipitation (in)", "snow_in": "snow (in)",
-                            "decade_label": "decade", "stations": "stations"},
-                    title="Five dimensions: warmth, rain, snow, stations, decades", height=680)
+                    labels={"high_f": "high (°F)", "prcp_in": "precipitation (in)", "snow_in": "snowfall (in)",
+                            "decade_label": "decade", "state_title": "state", "warming_f": "warmer than first decade (°F)"},
+                    hover_data={"warming_f": ":+.2f", "high_f": ":.1f", "prcp_in": ":.1f", "snow_in": ":.0f",
+                                "size": False, "decade_label": False, "state_title": False},
+                    title="Six dimensions: warmth, precipitation, snowfall, warming (size), state, decade", height=720)
+fig.update_traces(marker={"sizemode": "diameter", "sizeref": state_decade["size"].max() / 32, "sizemin": 2})
+fig.update_layout(legend={"font": {"size": 10}, "itemsizing": "constant"})
 fig.show()"""),
     new_markdown_cell("""---
 Data: NOAA GHCN-Daily, US Historical Climatology Network, refined into bronze, silver and gold Iceberg tables on RustFS
