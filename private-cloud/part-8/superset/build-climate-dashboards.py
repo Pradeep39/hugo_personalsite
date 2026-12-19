@@ -34,13 +34,25 @@ def ok(r):
 DB = find("database", "database_name", "Weather Lakehouse")
 
 
-def dataset(name, sql, dttm):
+def dataset(name, sql, dttm=None, cache_timeout=None, metrics=None):
+    """A virtual dataset on Trino. cache_timeout: seconds Superset keeps its query results in Valkey (default: 1 day).
+    metrics: {name: SQL} saved metrics (a select filter can only sort its options by a saved metric)."""
     did = find("dataset", "table_name", name)
     if not did:
         did = ok(S.post(f"{B}/dataset/", json={"database": DB, "schema": "noaa_gold", "table_name": name, "sql": sql})).json()["id"]
     else:
         ok(S.put(f"{B}/dataset/{did}", json={"sql": sql}))
     ok(S.put(f"{B}/dataset/{did}/refresh"))
+    extra = {}
+    if cache_timeout is not None:
+        extra["cache_timeout"] = cache_timeout
+    if metrics:
+        have = {x["metric_name"]: x["id"] for x in S.get(f"{B}/dataset/{did}").json()["result"]["metrics"]}
+        extra["metrics"] = [{**({"id": have[k]} if k in have else {}), "metric_name": k, "expression": v} for k, v in metrics.items()]
+    if extra:
+        ok(S.put(f"{B}/dataset/{did}", json=extra))
+    if dttm is None:
+        return did
     cols = S.get(f"{B}/dataset/{did}").json()["result"]["columns"]
     for c in cols:   # make sure the date column is temporal
         if c["column_name"] == dttm and not c.get("is_dttm"):
@@ -66,29 +78,37 @@ FROM lake.noaa_gold.state_annual a
 WHERE a.year >= 1895""", "year_start")
 
 
-DAY = dataset("daily_weather_on_this_day", """
+TODAY = "CAST(current_timestamp AT TIME ZONE 'America/Chicago' AS date)"      # Central time, like the dashboards' readers
+# The Date filter is the dashboard's time range filter, which has a calendar: the charts use the day it starts on.
+# Its default, "Current day", is computed by Superset in UTC (already tomorrow after 6 pm Central), so for that one the
+# SQL uses Trino's today in Central time instead.
+PICKED = """{% set tf = get_time_filter(default='Current day', target_type='DATE') -%}
+{%- if tf.time_range and not tf.time_range.startswith('Current day') and tf.from_expr -%}
+CAST({{ tf.from_expr }} AS date)
+{%- else -%}
+""" + TODAY + """
+{%- endif -%}"""
+
+DAY = dataset("daily_weather_on_this_day", f"""
 SELECT d.station_id, d.state, d.state || ' - ' || d.name AS station_label, d.obs_date, d.year, d.month, d.day,
-       format('%02d-%02d (%s %d)', d.month, d.day, date_format(d.obs_date, '%b'), d.day) AS calendar_day,
        d.tmax_f, d.tmin_f, d.tavg_f, d.prcp_in, d.snow_in
 FROM lake.noaa_gold.daily_by_calendar_day d      -- partitioned by month and day: one date reads one partition
-{% if filter_values('calendar_day') %}
-WHERE (d.month, d.day) IN ({% for v in filter_values('calendar_day') %}({{ v[0:2] | int }}, {{ v[3:5] | int }}){% if not loop.last %}, {% endif %}{% endfor %})
-{% else %}
-WHERE d.month = month(CAST(current_timestamp AT TIME ZONE 'America/Chicago' AS date))   -- no day picked: today, Central time
-  AND d.day = day_of_month(CAST(current_timestamp AT TIME ZONE 'America/Chicago' AS date))
-{% endif %}""", "obs_date")
+WHERE d.month = month({PICKED}) AND d.day = day_of_month({PICKED})""", "obs_date")
 
 
-CAL = dataset("calendar_days", """
-SELECT format('%02d-%02d (%s %d)', month(d), day_of_month(d), date_format(d, '%b'), day_of_month(d)) AS calendar_day,
-       month(d) AS month, day_of_month(d) AS day, d AS date_2024
-FROM UNNEST(sequence(DATE '2024-01-01', DATE '2024-12-31', INTERVAL '1' DAY)) AS t(d)   -- a leap year: all 366 days""", "date_2024")
+# The State and Station dropdowns read their options from the small station table, never from the big daily one, and
+# Superset keeps the answer in Valkey for 30 days (the HCN station list doesn't change).
+STN = dataset("stations", """
+SELECT station_id, state, state || ' - ' || name AS station_label
+FROM lake.noaa_gold.dim_station""", cache_timeout=30 * 86400)
 
 
-TOD = dataset("today_weather", """
+
+TOD = dataset("today_weather", f"""
 SELECT station_id, state, station_label, obs_date, as_of, temp_now_f, today_high_f, today_low_f, precip_today_in, source,
        fetched_at
-FROM lake.noaa_gold.today_weather      -- no calendar_day column: picking another date leaves "right now" on today""", "obs_date")
+FROM lake.noaa_gold.today_weather
+WHERE {PICKED} = {TODAY}      -- "right now" only for today: any other date shows nothing""", "obs_date")
 
 
 def m(expr, label):
@@ -190,7 +210,7 @@ today = {
     "p": chart("Right now: precipitation today (in)", "big_number_total", TOD, {
         "metric": m("MAX(precip_today_in)", "in"), "subheader": "precipitation today", "y_axis_format": ".2f"}),
     "src": chart("Right now: source", "table", TOD, {
-        "query_mode": "raw", "all_columns": ["obs_date", "as_of", "source", "fetched_at"], "row_limit": 1, "include_search": False}),
+        "query_mode": "raw", "all_columns": ["as_of", "source"], "row_limit": 1, "include_search": False}),
 }
 
 
@@ -225,27 +245,52 @@ def layout(rows):
     grid = {"type": "GRID", "id": "GRID_ID", "children": [], "parents": ["ROOT_ID"]}
     pos["GRID_ID"] = grid
     for row in rows:
+        if isinstance(row, str):   # a section header
+            hid = f"HEADER-{uuid.uuid4().hex[:8]}"
+            grid["children"].append(hid)
+            pos[hid] = {"type": "HEADER", "id": hid, "children": [], "parents": ["ROOT_ID", "GRID_ID"],
+                        "meta": {"text": row, "headerSize": "MEDIUM_HEADER", "background": "BACKGROUND_TRANSPARENT"}}
+            continue
         rid = f"ROW-{uuid.uuid4().hex[:8]}"
         grid["children"].append(rid)
         pos[rid] = {"type": "ROW", "id": rid, "children": [], "parents": ["ROOT_ID", "GRID_ID"], "meta": {"background": "BACKGROUND_TRANSPARENT"}}
         for cid, w, h in row:
+            if isinstance(cid, str):   # markdown text
+                k = f"MARKDOWN-{uuid.uuid4().hex[:8]}"
+                pos[rid]["children"].append(k)
+                pos[k] = {"type": "MARKDOWN", "id": k, "children": [], "parents": ["ROOT_ID", "GRID_ID", rid],
+                          "meta": {"width": w, "height": h, "code": cid}}
+                continue
             k = f"CHART-{uuid.uuid4().hex[:8]}"
             pos[rid]["children"].append(k)
             pos[k] = {"type": "CHART", "id": k, "children": [], "parents": ["ROOT_ID", "GRID_ID", rid], "meta": {"chartId": cid, "width": w, "height": h}}
     return pos
 
 
-def native_filter(fid, name, ds, column, default=None, parents=()):
-    nf = {"id": fid, "name": name, "filterType": "filter_select", "type": "NATIVE_FILTER", "description": "",
+def native_filter(fid, name, ds, column, default=None, parents=(), first_item=False, sort_metric=None, description=""):
+    """A single-select dropdown. Its options are fetched once and searched in the browser (searchAllOptions off: no
+    query per keystroke). first_item: default to the first option, in sort_metric order (a saved metric, ascending)."""
+    nf = {"id": fid, "name": name, "filterType": "filter_select", "type": "NATIVE_FILTER", "description": description,
           "targets": [{"datasetId": ds, "column": {"name": column}}],
-          "controlValues": {"enableEmptyFilter": default is not None, "multiSelect": False, "searchAllOptions": True,
-                            "defaultToFirstItem": False, "inverseSelection": False},
+          "controlValues": {"enableEmptyFilter": default is not None or first_item, "multiSelect": False,
+                            "searchAllOptions": False, "defaultToFirstItem": first_item, "inverseSelection": False,
+                            **({"sortAscending": True} if sort_metric else {})},
           "cascadeParentIds": list(parents), "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
           "defaultDataMask": {"filterState": {}, "extraFormData": {}, "ownState": {}}}
+    if sort_metric:
+        nf["sortMetric"] = sort_metric
     if default is not None:
         nf["defaultDataMask"] = {"filterState": {"value": [default]},
                                  "extraFormData": {"filters": [{"col": column, "op": "IN", "val": [default]}]}, "ownState": {}}
     return nf
+
+
+def date_filter(fid, name, default="Current day", description=""):
+    """The dashboard's time range filter: a calendar (Custom) or relative ranges, applied through get_time_filter()."""
+    return {"id": fid, "name": name, "filterType": "filter_time", "type": "NATIVE_FILTER", "description": description,
+            "targets": [{}], "controlValues": {"enableEmptyFilter": True}, "cascadeParentIds": [],
+            "scope": {"rootPath": ["ROOT_ID"], "excluded": []},
+            "defaultDataMask": {"filterState": {"value": default}, "extraFormData": {"time_range": default}, "ownState": {}}}
 
 
 def dashboard(title, slug, rows, filters=()):
@@ -262,8 +307,9 @@ def dashboard(title, slug, rows, filters=()):
     else:
         did = ok(S.post(f"{B}/dashboard/", json=body)).json()["id"]
     for row in rows:
-        for cid, _, _ in row:
-            ok(S.put(f"{B}/chart/{cid}", json={"dashboards": [did]}))
+        for cid, _, _ in ([] if isinstance(row, str) else row):
+            if not isinstance(cid, str):
+                ok(S.put(f"{B}/chart/{cid}", json={"dashboards": [did]}))
     return did
 
 
@@ -286,17 +332,23 @@ d2 = dashboard("Weather by location", "weather-by-location", [
     native_filter("NATIVE_FILTER-station", "Station", LOC, "station_label", default="NY - NY CITY CNTRL PARK",
                   parents=["NATIVE_FILTER-state"]),
 ])
+NOTE = ("**The records for one date at one station**, across every year since its records began. Pick the date in "
+        "the Date filter on the left (today by default; *Custom* opens a calendar), then a state and a station. "
+        "*Right now* is today's weather, so it shows only when the date is today.")
 d3 = dashboard("On this day", "on-this-day", [
-    [(today["now"], 3, 28), (today["hi"], 3, 28), (today["lo"], 3, 28), (today["p"], 3, 28)],
-    [(today["src"], 12, 14)],
+    [(NOTE, 12, 10)],
+    "Right now (today only)",
+    [(today["now"], 2, 30), (today["hi"], 2, 30), (today["lo"], 2, 30), (today["p"], 2, 30), (today["src"], 4, 30)],
+    "Records on this date",
     [(day["hot"], 3, 30), (day["cold"], 3, 30), (day["wet"], 3, 30), (day["snow"], 3, 30)],
-    [(day["top_hot"], 4, 55), (day["top_cold"], 4, 55), (day["top_wet"], 4, 55)],
-    [(day["years"], 12, 55)],
+    [(day["years"], 12, 60)],
+    "The ten hottest, coldest and wettest years",
+    [(day["top_hot"], 4, 72), (day["top_cold"], 4, 72), (day["top_wet"], 4, 72)],
 ], filters=[
-    native_filter("NATIVE_FILTER-day", "Day of the year (empty: today)", CAL, "calendar_day"),   # options from the calendar, applied to the charts by column name
-    native_filter("NATIVE_FILTER-dstate", "State", DAY, "state", default="NY"),
-    native_filter("NATIVE_FILTER-dstation", "Station", DAY, "station_label", default="NY - NY CITY CNTRL PARK",
+    date_filter("NATIVE_FILTER-day", "Date", description="Current day by default; Custom: pick a date on the calendar"),
+    native_filter("NATIVE_FILTER-dstate", "State", STN, "state", default="NY"),
+    native_filter("NATIVE_FILTER-dstation", "Station", STN, "station_label", default="NY - NY CITY CNTRL PARK",
                   parents=["NATIVE_FILTER-dstate"]),
 ])
-print(json.dumps({"datasets": {"location": LOC, "national": NAT, "day": DAY, "calendar": CAL, "today": TOD}, "dashboards": {"us-climate": d1, "weather-by-location": d2, "on-this-day": d3},
+print(json.dumps({"datasets": {"location": LOC, "national": NAT, "day": DAY, "stations": STN, "today": TOD}, "dashboards": {"us-climate": d1, "weather-by-location": d2, "on-this-day": d3},
                   "charts": len(nat) + len(loc) + len(day) + len(today)}))
