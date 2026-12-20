@@ -23,3 +23,5 @@ v0.21.0, Kubernetes 1.36, one user). Treat them as an example to adapt:
   Cohort, ResourceFlavor and namespace must exist first (see the post).
 * The client secret for Dex is read from a Kubernetes Secret (`dex-oauth`), not stored here.
 * They use Kueue's `v1beta2` API; a future Kueue API version will need an update.
+| `spark_connect_users.py` | A Spark Connect server per user, started by the hub's pre-spawn hook and deleted by its post-stop hook (so idle culling stops it too): SparkApplication `spark-connect-<user>-<time>` at priority `interactive`, LocalQueue `spark-<user>` in front of ClusterQueue `lakehouse`, Service `spark-connect-<user>`, and `SPARK_REMOTE` set in the notebook server. Embedded into the values by `embed_files.py`. |
+| `70-spark-connect-rbac.yaml` | The Role and RoleBinding that let the hub create those three in namespace `lakehouse`. |
