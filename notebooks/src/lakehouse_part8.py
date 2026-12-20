@@ -201,6 +201,7 @@ def build_diagram():
         for c in range(8):
             g_pos.append(((c, r), np.array([d.node.get_x() + (c - 3.5) * STEP, y, 0])))
     d.trino_slots = [p for (c, r), p in g_pos if c < 2]
+    d.g_at = {cr: p for cr, p in g_pos}                 # (column, row) -> position
     d.spark_slots = [p for (c, r), p in sorted(g_pos, key=lambda t: (t[0][0], t[0][1])) if c >= 2]
     d.g_slots = VGroup(*[slot(p, TRINO_C if c < 2 else SPARK_C) for (c, r), p in g_pos])
     d.pi_pos = [np.array([d.pis.get_x() + (i - 3) * STEP, -1.15, 0]) for i in range(7)]
@@ -304,8 +305,13 @@ def beat_spark_fills(s, d):
     s.play(Indicate(d.pis, color=SPARK_C, scale_factor=1.02), run_time=0.6)
     s.say(r"Pis full|More pipelines spill onto the 4090",
           [d.pis, d.pis_t, d.pi_slots, *d.app_a, d.node, d.node_t, d.g_slots, d.share, d.admit, d.admit_l])
-    slots = d.spark_slots + d.trino_slots[:2]           # Spark's 12, then the 2 it borrows from Trino
-    d.apps = [grow(s, slots, 0, 0.4, app=2), grow(s, slots, 7, 0.4, app=3)]
+    # app 2 takes the right of Spark's 12; app 3 the left, next to Trino's share, and borrows Trino's 2 idle CPU
+    # (the top row of Trino's slots), so all of app 3 stays together. Its later executors sit to the left (borrowed)
+    # and to the right (the ones the notebook takes in beat 6).
+    at = d.g_at
+    slots2 = [at[cr] for cr in ((4, 1), (5, 0), (5, 1), (6, 0), (6, 1), (7, 0), (7, 1))]
+    slots3 = [at[cr] for cr in ((2, 0), (2, 1), (3, 0), (3, 1), (4, 0), (1, 0), (0, 0))]
+    d.apps = [grow(s, slots2, 0, 0.4, app=2), grow(s, slots3, 0, 0.4, app=3)]
     d.borrowed = d.apps[1][-2:]
     box = SurroundingRectangle(VGroup(*d.borrowed), color=TRINO_C, buff=0.06, corner_radius=0.08).set_z_index(FOCUS_Z)
     s.say(r"Spark borrows Trino's idle CPU", [d.node, d.node_t, d.g_slots, d.share, *d.apps[0], *d.apps[1]])
