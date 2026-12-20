@@ -3,9 +3,8 @@
 # The animation in Part 8 (Analytics, BI and Governance with Trino, Superset and DataHub): Spark and Trino share one
 # Kueue cohort. Spark fills the Pis first and spills onto the 4090 machine; a Superset dashboard query makes KEDA scale
 # Trino's workers, and Kueue hands Trino its share back by partially preempting the youngest Spark executors (never
-# the driver). When the dashboard goes idle, a notebook's Spark pods waiting in Spark's queue at interactive priority
-# are admitted first, before the pipeline's executors grow back. DataHub collects lineage and metadata from the rest
-# of the stack.
+# the driver). A notebook's Spark server, at Trino's priority in Spark's queue, gets in the same way; as KEDA scales
+# Trino down, in two steps, the pipeline grows back. DataHub collects lineage and metadata from the rest of the stack.
 #
 # The notebook is modular: the building blocks, a scene class with the captions and the spotlight, the diagram (laid
 # out, not animated), then one cell per beat of the story; the last cell plays the beats in order. Run the cells top
@@ -374,8 +373,9 @@ def beat_partial_preemption(s, d):
           [d.node, d.node_t, d.g_slots, *survivors, d.apps[1][0], *d.workers[:4], *d.pending[4:]])
     s.play(*[ReplacementTransform(d.pending[i], d.workers[i]) for i in range(4, 8)], run_time=0.9)
     # Dynamic Allocation still wants those executors back: their replacements stay gated in the Spark box
-    # (the Operator box's left half is kept for a notebook's suspended app, beat 6)
-    d.gated = [pod("E", SPARK_C, np.array([5.45 + i * 0.6, 0.8, 0]), dashed=True) for i in range(2)]
+    # (a row of four: the notebook's preemption adds two more in beat 6)
+    d.gated_pos = [np.array([4.1 + i * 0.6, 0.8, 0]) for i in range(4)]
+    d.gated = [pod("E", SPARK_C, d.gated_pos[i], dashed=True) for i in range(2)]
     d.gated_l = Tex(r"gated", font_size=18, color=SPARK_C).set_z_index(FOCUS_Z).next_to(VGroup(*d.gated), UP, 0.08)
     s.play(*[FadeIn(g, shift=DOWN * 0.15) for g in d.gated], FadeIn(d.gated_l), run_time=0.6)
     s.say(r"Trino runs 8 workers|Spark's replacements wait, gated",
@@ -386,51 +386,65 @@ def beat_partial_preemption(s, d):
 
 
 # %% [markdown]
-# ## Beat 6: a notebook waits
-# Meanwhile a notebook starts Spark: JupyterHub creates a Spark Connect server for that user, a SparkApplication the
-# Spark Operator runs like any other, in Spark's ClusterQueue (`lakehouse`) but at Trino's priority (interactive, 1000).
-# With every CPU taken, Kueue keeps the application suspended (no pods yet) while its Workload waits in the queue; it
-# is drawn in the Operator box, next to the pipeline's gated executors.
+# ## Beat 6: a notebook starts Spark
+# JupyterHub creates the user's Spark Connect server, a SparkApplication the Spark Operator runs like any other, in
+# Spark's ClusterQueue (`lakehouse`) but at Trino's priority (interactive, 1000). The queue preempts within itself
+# (`withinClusterQueue: LowerPriority`), so the notebook doesn't wait: Kueue partially preempts the pipeline again,
+# its two youngest executors decommissioned like before, and admits the notebook's driver and executor in their place.
 
 # %% helper
-def beat_notebook_waits(s, d):
+def beat_notebook_starts(s, d):
+    s.say(r"A notebook starts Spark|It outranks the pipeline in their shared queue",
+          [d.jhub, d.to_q_n, d.spark, d.to_q_s, d.cohort_box, d.cohort_t, d.cq_spark])
     pulse = Dot(color=NB_C, radius=0.1).set_z_index(FOCUS_Z).move_to(d.jhub[0].get_bottom())
     s.play(MoveAlongPath(pulse, Line(d.jhub[0].get_bottom(), d.spark[0].get_top())), run_time=0.5)
     a, b = d.to_q_s.get_start(), d.to_q_s.get_end()
     s.play(pulse.animate.move_to(a), run_time=0.3)
     s.play(MoveAlongPath(pulse, Line(a, b)), run_time=0.5)
-    s.play(FadeOut(pulse), run_time=0.2)
-    # the notebook's app sits with the Operator, next to the pipeline's gated executors: Kueue keeps an unadmitted
-    # SparkApplication suspended, so the Operator hasn't submitted it and it has no pods yet; its Workload is queued
-    q = [np.array([3.95 + i * 0.6, 0.8, 0]) for i in range(2)]
-    d.nb_wait = [pod(l, NB_C, p, dashed=True) for l, p in zip("DE", q)]
-    d.nb_wait_l = Tex(r"suspended", font_size=18, color=NB_C).set_z_index(FOCUS_Z).next_to(
-        VGroup(*d.nb_wait), UP, 0.08)
-    s.play(*[FadeIn(p, shift=DOWN * 0.15) for p in d.nb_wait], FadeIn(d.nb_wait_l), run_time=0.6)
-    s.say(r"A notebook starts Spark|Its SparkApplication waits, suspended, in Spark's queue",
-          [d.jhub, d.to_q_n, d.spark, d.to_q_s, d.cohort_box, d.cohort_t, d.cq_spark, *d.nb_wait, d.nb_wait_l, *d.gated, d.gated_l])
+    s.play(FadeOut(pulse), Indicate(d.cq_spark, color=NB_C), run_time=0.7)
+    victims = d.apps[1][3:5]                             # the pipeline's two youngest executors left
+    keep = d.apps[1][1:3]
+    marks = [SurroundingRectangle(v, color=YELLOW, buff=0.05, corner_radius=0.08).set_z_index(FOCUS_Z) for v in victims]
+    s.say(r"Partial preemption again|The pipeline's youngest executors make room",
+          [d.node, d.node_t, d.g_slots, d.share, *d.apps[1][:5], *marks, d.spark, *d.gated, d.gated_l])
+    s.play(*[Create(m) for m in marks], Indicate(d.apps[1][0], color=GREEN, scale_factor=1.15), run_time=0.8)
+    blocks = [(Square(0.1, color=YELLOW, fill_opacity=1, stroke_width=0).move_to(v.get_center()).set_z_index(FOCUS_Z + 1), t)
+              for v in victims for t in keep]
+    s.add(*[b for b, _ in blocks])
+    s.play(LaggedStart(*[b.animate.move_to(t.get_center()) for b, t in blocks], lag_ratio=0.15), run_time=1.2)
+    more = [pod("E", SPARK_C, d.gated_pos[2 + i], dashed=True) for i in range(2)]
+    s.play(*[FadeOut(b) for b, _ in blocks], *[FadeOut(m) for m in marks], *[FadeOut(v, scale=0.5) for v in victims],
+           *[FadeIn(g, shift=DOWN * 0.15) for g in more], d.gated_l.animate.next_to(VGroup(*d.gated, *more), UP, 0.08),
+           run_time=0.8)
+    d.gated += more
+    d.nb = [pod(l, NB_C, v.get_center()) for l, v in zip("DE", victims)]
+    s.play(*[FadeIn(n, scale=0.6) for n in d.nb], run_time=0.7)
+    s.say(r"The notebook runs at once|The pipeline keeps its driver; 4 executors wait, gated",
+          [d.jhub, d.node, d.node_t, d.g_slots, *d.nb, *d.apps[1][:3], d.spark, *d.gated, d.gated_l])
 
 
 # %% [markdown]
-# ## Beat 7: idle again
-# The dashboard goes quiet and KEDA scales Trino's workers back to zero. Kueue orders a queue's pending workloads by
-# priority first, so the notebook (interactive) is admitted before the pipeline's gated executors (batch); they take
-# the 2 CPU left.
+# ## Beat 7: Trino scales down, in two steps
+# Fewer queries: KEDA holds 4 of Trino's 8 workers, and 2 CPU of Trino's share goes idle; the pipeline's gated
+# executors borrow it while the notebook keeps running. Then the dashboard goes idle, KEDA scales Trino to zero, and
+# the last two grow back into the rest.
 
 # %% helper
 def beat_idle(s, d):
-    s.say(r"Dashboard idle|KEDA scales Trino to zero", [d.trino, d.superset, d.sql, *d.workers, d.node, d.node_t, d.g_slots, d.share])
-    s.play(LaggedStart(*[FadeOut(w, scale=0.5) for w in d.workers], lag_ratio=0.08), run_time=0.9)
-    s.say(r"The notebook goes first|Kueue admits by priority: interactive before batch",
-          [d.cohort_box, d.cohort_t, d.cq_spark, *d.nb_wait, d.nb_wait_l, d.jhub, d.node, d.node_t, d.g_slots, d.share,
-           d.spark, *d.gated, d.gated_l])
-    d.nb = [pod(l, NB_C, d.trino_slots[2 + i]) for i, l in enumerate("DE")]
-    s.play(FadeOut(d.nb_wait_l), *[ReplacementTransform(d.nb_wait[i], d.nb[i]) for i in range(2)], run_time=0.9)
+    s.say(r"Fewer queries|KEDA holds 4 of 8 Trino workers", [d.trino, d.superset, d.sql, *d.workers, d.node, d.node_t, d.g_slots, d.share])
+    s.play(LaggedStart(*[FadeOut(w, scale=0.5) for w in d.workers[4:]], lag_ratio=0.1), run_time=0.8)
     back = [pod("E", SPARK_C, d.trino_slots[i]) for i in range(2)]
-    s.play(FadeOut(d.gated_l), *[ReplacementTransform(d.gated[i], back[i]) for i in range(2)], run_time=0.9)
-    s.say(r"Then Spark grows back|Into the CPU the notebook left",
-          [d.spark, d.cq_spark, d.node, d.node_t, d.g_slots, d.share, *d.apps[1], *back, *d.nb])
-    s.say(r"Trino gets its CPU in about a minute|Spark loses 2 executors, not the run")
+    s.play(*[ReplacementTransform(d.gated[i], back[i]) for i in range(2)],
+           d.gated_l.animate.next_to(VGroup(*d.gated[2:]), UP, 0.08), run_time=0.9)
+    s.say(r"The pipeline grows back, in part|2 executors borrow Trino's idle CPU",
+          [d.spark, d.cq_spark, d.node, d.node_t, d.g_slots, d.share, *back, *d.workers[:4], *d.nb, *d.gated[2:], d.gated_l])
+    s.say(r"Dashboard idle|KEDA scales Trino to zero", [d.trino, d.superset, d.sql, *d.workers[:4], d.node, d.node_t, d.g_slots, d.share])
+    s.play(LaggedStart(*[FadeOut(w, scale=0.5) for w in d.workers[:4]], lag_ratio=0.1), run_time=0.8)
+    back2 = [pod("E", SPARK_C, d.trino_slots[2 + i]) for i in range(2)]
+    s.play(FadeOut(d.gated_l), *[ReplacementTransform(d.gated[2 + i], back2[i]) for i in range(2)], run_time=0.9)
+    s.say(r"Spark grows back|The notebook keeps running", [d.spark, d.cq_spark, d.node, d.node_t, d.g_slots, d.share,
+                                                           *d.apps[1][:3], *back, *back2, *d.nb])
+    s.say(r"Trino and the notebook get their CPU in minutes|The pipeline loses executors, not its run")
 
 
 # %% scene ComputeSharing
@@ -441,5 +455,5 @@ class ComputeSharing(SpotlightScene):
         self.start()
         d = build_diagram()
         for beat in (beat_layout, beat_data_flow, beat_spark_fills, beat_dashboard_query, beat_partial_preemption,
-                     beat_notebook_waits, beat_idle):
+                     beat_notebook_starts, beat_idle):
             beat(self, d)
