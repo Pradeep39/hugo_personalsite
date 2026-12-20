@@ -173,7 +173,7 @@ def build_diagram():
                           icon="datahub.svg", icon_h=0.4)
     d.trino = component(r"Trino", r"coordinator", [-5.0, 1.3, 0], 3.3, 1.8, TRINO_C,
                         icon="trino-alt.svg", icon_h=0.42, sub_icon=("keda.png", r"KEDA scales 0--8 workers"))
-    d.jhub = component(r"JupyterHub", r"notebooks $\cdot$ Spark Connect", [-1.05, 3.3, 0], 3.0, 0.95, NB_C,
+    d.jhub = component(r"JupyterHub", r"notebooks $\cdot$ Spark Connect", [-1.05, 3.38, 0], 3.0, 0.82, NB_C,
                        icon="jupyter.svg", icon_h=0.4)
     d.spark = component(r"Operator", r"pipelines, Dynamic Allocation", [5.0, 1.3, 0], 3.3, 1.8, SPARK_C,
                         icon="spark.svg", icon_h=0.46)
