@@ -169,21 +169,21 @@ def build_diagram():
     # consumers and engines
     d.superset = component(r"Superset", r"dashboards", [-5.0, 3.15, 0], 3.0, 1.0, TEAL_C, icon="superset.png",
                            icon_h=0.36)
-    d.datahub = component(r"DataHub", r"lineage $\cdot$ catalog", [5.0, 3.15, 0], 3.0, 1.0, HUB_C,
+    d.datahub = component(r"DataHub", r"lineage $\cdot$ catalog", [0, 3.36, 0], 3.6, 1.08, HUB_C,
                           icon="datahub.svg", icon_h=0.4)
     d.trino = component(r"Trino", r"coordinator", [-5.0, 1.3, 0], 3.3, 1.8, TRINO_C,
                         icon="trino-alt.svg", icon_h=0.42, sub_icon=("keda.png", r"KEDA scales 0--8 workers"))
-    d.jhub = component(r"JupyterHub", r"notebooks $\cdot$ Spark Connect", [-1.05, 3.38, 0], 3.0, 0.82, NB_C,
+    d.jhub = component(r"JupyterHub", r"Spark Connect $\cdot$ interactive (1000)", [5.0, 3.15, 0], 3.3, 1.0, NB_C,
                        icon="jupyter.svg", icon_h=0.4)
     d.spark = component(r"Operator", r"pipelines, Dynamic Allocation", [5.0, 1.3, 0], 3.3, 1.8, SPARK_C,
                         icon="spark.svg", icon_h=0.46)
     # the Kueue cohort
-    d.cohort_box = RoundedRectangle(width=5.2, height=2.0, corner_radius=0.18, color=KUEUE_C, stroke_width=3,
-                                    fill_color=KUEUE_C, fill_opacity=0.10).move_to([0, 1.6, 0])
+    d.cohort_box = RoundedRectangle(width=5.2, height=1.75, corner_radius=0.18, color=KUEUE_C, stroke_width=3,
+                                    fill_color=KUEUE_C, fill_opacity=0.10).move_to([0, 1.475, 0])
     d.cohort_t = row(logo("kueue.svg", 0.4), Tex(r"Kueue cohort \texttt{lakehouse}", font_size=28)).next_to(
         d.cohort_box.get_top(), DOWN, 0.1)
-    d.cq_trino = cq_row(d.cohort_box, r"\texttt{trino}", r"interactive (1000)", r"4090: 4 CPU", TRINO_C, 1.55)
-    d.cq_spark = cq_row(d.cohort_box, r"\texttt{lakehouse}", r"batch (100)", r"Pis: 7 CPU, then 4090: 12 CPU", SPARK_C, 0.92)
+    d.cq_trino = cq_row(d.cohort_box, r"\texttt{trino}", r"interactive (1000)", r"4090: 4 CPU", TRINO_C, 1.53)
+    d.cq_spark = cq_row(d.cohort_box, r"\texttt{lakehouse}", r"batch (100)", r"Pis: 7 CPU, then 4090: 12 CPU", SPARK_C, 0.95)
     # compute: the GPU node and the Pis
     d.node = RoundedRectangle(width=6.4, height=2.05, corner_radius=0.18, color=GREY_B, stroke_width=2,
                               fill_color=GREY_E, fill_opacity=0.6).move_to([-3.45, -1.05, 0])
@@ -221,27 +221,27 @@ def build_diagram():
     d.to_q_t = flow([d.trino[0].get_right()[0], y_q, 0], [d.cohort_box.get_left()[0], y_q, 0], TRINO_C)
     d.to_q_s = flow([d.spark[0].get_left()[0], y_q, 0], [d.cohort_box.get_right()[0], y_q, 0], SPARK_C)
     y_top, y_bot = d.cohort_box.get_bottom()[1], d.node.get_top()[1]
-    d.to_q_n = flow(d.jhub[0].get_bottom(), [d.jhub[0].get_x(), d.cohort_box.get_top()[1], 0], NB_C, buff=0.02)
+    d.to_q_n = flow(d.jhub[0].get_bottom(), d.spark[0].get_top(), NB_C, buff=0.03)   # a SparkApplication per user
     d.admit = VGroup(flow([-1.6, y_top, 0], [-1.6, y_bot, 0], KUEUE_C), flow([1.8, y_top, 0], [1.8, y_bot, 0], KUEUE_C))
     d.admit_l = Tex(r"admits pods", font_size=19, color=KUEUE_C).move_to([0, (y_top + y_bot) / 2, 0])
     d.rw = VGroup(flow([-3.45, -2.08, 0], [-3.45, -2.42, 0], YELLOW_D, buff=0.0),
                   flow([3.75, -2.08, 0], [3.75, -2.42, 0], YELLOW_D, buff=0.0))
     d.rw_l = Tex(r"read / write Iceberg tables", font_size=19, color=YELLOW_D).move_to([0.15, -2.25, 0])
-    d.lineage = flow(d.spark[0].get_top(), d.datahub[0].get_bottom(), HUB_C, r"Spark lineage", dashed=True,
-                     label_dir=LEFT)
+    d.lineage = flow(d.spark[0].get_left() + UP * 0.72, d.datahub[0].get_right() + DOWN * 0.05, HUB_C,
+                     r"Spark lineage", dashed=True, label_dir=UP)
     # DataHub pulls metadata itself (ingestion connectors for Superset, Trino and the Iceberg catalog): a self-loop
     hl = d.datahub[0].get_left()
     d.ingest = CurvedArrow(hl + UP * 0.28, hl + DOWN * 0.28, angle=TAU * 0.55, color=HUB_C, stroke_width=3,
                            tip_length=0.16)
-    d.ingest_l = VGroup(Tex(r"connectors pull metadata", font_size=21, color=HUB_C),
-                        Tex(r"Superset $\cdot$ Trino $\cdot$ Iceberg", font_size=19, color=HUB_C)).arrange(
-        DOWN, buff=0.06).next_to(d.ingest, LEFT, buff=0.15)
+    d.ingest_l = Tex(r"connectors pull Superset $\cdot$ Trino $\cdot$ Iceberg", font_size=17, color=HUB_C).move_to(
+        d.datahub[0]).align_to(d.datahub[0], DOWN).shift(UP * 0.1)
     return d
 
 
 # %% [markdown]
 # ## Beat 1: the layout
-# Storage and compute first, then the cohort with its two queues, then the engines and the consumers.
+# Storage and compute first, then the cohort with its two queues, then the engines and the consumers (JupyterHub's
+# notebooks start Spark through the Spark Operator, like the pipelines).
 
 # %% helper
 def beat_layout(s, d):
@@ -252,7 +252,7 @@ def beat_layout(s, d):
     s.play(FadeIn(d.cq_trino, shift=RIGHT * 0.2), FadeIn(d.cq_spark, shift=RIGHT * 0.2), run_time=0.8)
     s.say(r"One cohort, two queues|Trino: interactive (1000) $\cdot$ Spark: batch (100)",
           [d.cohort_box, d.cohort_t, d.cq_trino, d.cq_spark, d.g_slots, d.pi_slots, d.share])
-    s.play(FadeIn(d.trino), FadeIn(d.spark), FadeIn(d.superset), FadeIn(d.datahub), run_time=1.0)
+    s.play(FadeIn(d.trino), FadeIn(d.spark), FadeIn(d.superset), FadeIn(d.datahub), FadeIn(d.jhub), run_time=1.0)
 
 
 # %% [markdown]
@@ -263,9 +263,9 @@ def beat_layout(s, d):
 # %% helper
 def beat_data_flow(s, d):
     s.say(r"Superset queries Trino; Spark builds the tables|All engines share one Iceberg REST catalog",
-          [d.superset, d.trino, d.spark, d.sql, d.to_q_t, d.to_q_s, d.admit, d.admit_l, d.store, d.store_t, d.rw, d.rw_l])
+          [d.superset, d.trino, d.spark, d.jhub, d.to_q_n, d.sql, d.to_q_t, d.to_q_s, d.admit, d.admit_l, d.store, d.store_t, d.rw, d.rw_l])
     s.play(GrowArrow(d.sql[0]) if isinstance(d.sql[0], Arrow) else Create(d.sql[0]), FadeIn(d.sql[1]), run_time=0.7)
-    s.play(GrowArrow(d.to_q_t), GrowArrow(d.to_q_s), run_time=0.7)
+    s.play(GrowArrow(d.to_q_t), GrowArrow(d.to_q_s), GrowArrow(d.to_q_n), run_time=0.7)
     s.play(*[GrowArrow(a) for a in d.admit], FadeIn(d.admit_l), run_time=0.7)
     s.play(*[GrowArrow(a) for a in d.rw], FadeIn(d.rw_l), run_time=0.7)
     ring = SurroundingRectangle(d.catalog, color=YELLOW, buff=0.1, corner_radius=0.12, stroke_width=4).set_z_index(FOCUS_Z + 1)
@@ -385,15 +385,17 @@ def beat_partial_preemption(s, d):
 
 # %% [markdown]
 # ## Beat 6: a notebook waits
-# Meanwhile a notebook starts Spark: JupyterHub's Spark Connect server for that user is a SparkApplication in Spark's
-# ClusterQueue (`lakehouse`), at Trino's priority (interactive, 1000). With every CPU taken, its driver and first
+# Meanwhile a notebook starts Spark: JupyterHub creates a Spark Connect server for that user, a SparkApplication the
+# Spark Operator runs like any other, in Spark's ClusterQueue (`lakehouse`) but at Trino's priority (interactive, 1000). With every CPU taken, its driver and first
 # executor wait in the queue, next to the pipeline's gated executors.
 
 # %% helper
 def beat_notebook_waits(s, d):
-    s.play(FadeIn(d.jhub), GrowArrow(d.to_q_n), run_time=0.8)
     pulse = Dot(color=NB_C, radius=0.1).set_z_index(FOCUS_Z).move_to(d.jhub[0].get_bottom())
-    s.play(MoveAlongPath(pulse, Line(d.jhub[0].get_bottom(), [d.jhub[0].get_x(), d.cohort_box.get_top()[1], 0])), run_time=0.5)
+    s.play(MoveAlongPath(pulse, Line(d.jhub[0].get_bottom(), d.spark[0].get_top())), run_time=0.5)
+    a, b = d.to_q_s.get_start(), d.to_q_s.get_end()
+    s.play(pulse.animate.move_to(a), run_time=0.3)
+    s.play(MoveAlongPath(pulse, Line(a, b)), run_time=0.5)
     s.play(FadeOut(pulse), run_time=0.2)
     # the notebook's pods wait in the queue itself: on the lakehouse queue's row, right of its quota line
     q = [np.array([d.cohort_box.get_right()[0] - 1.0 + i * 0.6, d.cq_spark.get_y(), 0]) for i in range(2)]
@@ -401,8 +403,8 @@ def beat_notebook_waits(s, d):
     d.nb_wait_l = Tex(r"waiting", font_size=18, color=NB_C).set_z_index(FOCUS_Z).next_to(
         VGroup(*d.nb_wait), UP, 0.1)
     s.play(*[FadeIn(p, shift=DOWN * 0.15) for p in d.nb_wait], FadeIn(d.nb_wait_l), run_time=0.6)
-    s.say(r"A notebook starts Spark|It waits in Spark's queue, at interactive (1000)",
-          [d.jhub, d.to_q_n, d.cohort_box, d.cohort_t, d.cq_spark, *d.nb_wait, d.nb_wait_l, d.spark, *d.gated, d.gated_l])
+    s.say(r"A notebook starts Spark|The Operator runs its server; it waits in Spark's queue",
+          [d.jhub, d.to_q_n, d.spark, d.to_q_s, d.cohort_box, d.cohort_t, d.cq_spark, *d.nb_wait, d.nb_wait_l, *d.gated, d.gated_l])
 
 
 # %% [markdown]
