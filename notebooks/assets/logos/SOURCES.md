@@ -9,3 +9,4 @@ Official project logos, fetched 2026-12-18 from each project's own repository (u
 - iceberg-icon.png  apache/iceberg           site/docs/assets/images/iceberg-logo-icon.png
 - pi-board.png      the Part 5 hero's own Raspberry Pi 5 drawing (heroes/make_heroes.py Canvas.pi), transparent
 - gpu-card.png      the Part 5 hero's own RTX 4090 drawing (heroes/make_heroes.py Canvas.gpu), transparent
+- jupyter.svg       jupyter/design           logos/Logo Mark/logomark-orangebody-greyplanets/logomark-orangebody-greyplanets.svg (fetched 2026-12-20)

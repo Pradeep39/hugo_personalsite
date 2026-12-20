@@ -5,7 +5,7 @@ progression of COVID-19", parts 1 and 2) remade with Plotly on the NOAA lakehous
 
   python3 plotly_climate_8a.py      # writes ../Private Cloud 8a. Animated Climate Charts with Plotly.ipynb (no outputs)
 
-Execute it where the Spark Connect server is reachable (JupyterHub, or a pod in the cluster) to save the charts.
+Execute it with SPARK_REMOTE pointing at a Spark Connect server (JupyterHub sets it to the user's own server).
 """
 import os
 
@@ -19,9 +19,10 @@ cells = [
 A companion to Part 8 of *Build a Private Cloud with System on Chips*. In 2020 I followed the progression of COVID-19
 with animated charts in JupyterLab: a racing bar chart, an animated bubble chart, an animated map and a five-dimension
 bubble chart (here it has six). This notebook builds the same four on 130 years of US weather, from the lakehouse's gold tables
-(NOAA GHCN-Daily, US Historical Climatology Network), queried with Spark through the lakehouse's Spark Connect
-server: the notebook needs only a Python client, and the executors it asks for run in the cluster at interactive
-priority, taking CPU from batch pipelines by partial preemption if they must.
+(NOAA GHCN-Daily, US Historical Climatology Network), queried with Spark through your own Spark Connect server:
+JupyterHub starts one for you with your notebook server and sets `SPARK_REMOTE` to it, so the notebook needs only a
+Python client, and the executors it asks for run in the cluster at interactive priority, taking CPU from batch
+pipelines by partial preemption if they must.
 
 Every chart plays: press ▶ under it, or drag the slider. *Anomaly* is the difference from the 1991-2020 normal."""),
     new_markdown_cell("## Setup\nPlotly for the charts and the Spark Connect client (pure Python, no Java). `q()` runs Spark SQL on the lakehouse and returns a pandas DataFrame."),
@@ -36,8 +37,11 @@ pio.renderers.default = "notebook_connected"      # small outputs: plotly.js com
 pio.templates.default = "plotly_white"
 
 
-# the lakehouse's Spark Connect server (lakehouse/spark-connect): its default catalog is the Iceberg catalog "lake"
-spark = SparkSession.builder.remote("sc://spark-connect.lakehouse.svc:15002").getOrCreate()
+# your own Spark Connect server: JupyterHub sets SPARK_REMOTE to it (its default catalog is the Iceberg catalog "lake")
+import os
+if not os.environ.get("SPARK_REMOTE"):
+    raise RuntimeError("SPARK_REMOTE is not set: start this notebook from JupyterHub, which starts your Spark Connect server")
+spark = SparkSession.builder.getOrCreate()
 spark.sql("USE noaa_gold")
 
 

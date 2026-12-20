@@ -3,7 +3,9 @@
 # The animation in Part 8 (Analytics, BI and Governance with Trino, Superset and DataHub): Spark and Trino share one
 # Kueue cohort. Spark fills the Pis first and spills onto the 4090 machine; a Superset dashboard query makes KEDA scale
 # Trino's workers, and Kueue hands Trino its share back by partially preempting the youngest Spark executors (never
-# the driver). DataHub collects lineage and metadata from the rest of the stack.
+# the driver). When the dashboard goes idle, a notebook's Spark pods waiting in Spark's queue at interactive priority
+# are admitted first, before the pipeline's executors grow back. DataHub collects lineage and metadata from the rest
+# of the stack.
 #
 # The notebook is modular: the building blocks, a scene class with the captions and the spotlight, the diagram (laid
 # out, not animated), then one cell per beat of the story; the last cell plays the beats in order. Run the cells top
@@ -36,6 +38,7 @@ SPARK_C = ORANGE
 TRINO_C = BLUE_C
 KUEUE_C = PURPLE_B
 HUB_C = GREEN_C
+NB_C = PINK          # a notebook's Spark Connect server (JupyterHub), interactive priority in Spark's queue
 FOCUS_Z = 10         # above the spotlight dim
 CELL = 0.56          # one slot = 1 CPU
 STEP = 0.68
@@ -170,6 +173,8 @@ def build_diagram():
                           icon="datahub.svg", icon_h=0.4)
     d.trino = component(r"Trino", r"coordinator", [-5.0, 1.3, 0], 3.3, 1.8, TRINO_C,
                         icon="trino-alt.svg", icon_h=0.42, sub_icon=("keda.png", r"KEDA scales 0--8 workers"))
+    d.jhub = component(r"JupyterHub", r"notebooks $\cdot$ Spark Connect", [-1.05, 3.3, 0], 3.0, 0.95, NB_C,
+                       icon="jupyter.svg", icon_h=0.4)
     d.spark = component(r"Operator", r"pipelines, Dynamic Allocation", [5.0, 1.3, 0], 3.3, 1.8, SPARK_C,
                         icon="spark.svg", icon_h=0.46)
     # the Kueue cohort
@@ -216,6 +221,7 @@ def build_diagram():
     d.to_q_t = flow([d.trino[0].get_right()[0], y_q, 0], [d.cohort_box.get_left()[0], y_q, 0], TRINO_C)
     d.to_q_s = flow([d.spark[0].get_left()[0], y_q, 0], [d.cohort_box.get_right()[0], y_q, 0], SPARK_C)
     y_top, y_bot = d.cohort_box.get_bottom()[1], d.node.get_top()[1]
+    d.to_q_n = flow(d.jhub[0].get_bottom(), [d.jhub[0].get_x(), d.cohort_box.get_top()[1], 0], NB_C, buff=0.02)
     d.admit = VGroup(flow([-1.6, y_top, 0], [-1.6, y_bot, 0], KUEUE_C), flow([1.8, y_top, 0], [1.8, y_bot, 0], KUEUE_C))
     d.admit_l = Tex(r"admits pods", font_size=19, color=KUEUE_C).move_to([0, (y_top + y_bot) / 2, 0])
     d.rw = VGroup(flow([-3.45, -2.08, 0], [-3.45, -2.42, 0], YELLOW_D, buff=0.0),
@@ -378,16 +384,46 @@ def beat_partial_preemption(s, d):
 
 
 # %% [markdown]
-# ## Beat 6: idle again
-# The dashboard goes quiet, KEDA scales Trino's workers back to zero, and Kueue admits Spark's gated executors.
+# ## Beat 6: a notebook waits
+# Meanwhile a notebook starts Spark: JupyterHub's Spark Connect server for that user is a SparkApplication in Spark's
+# ClusterQueue (`lakehouse`), at Trino's priority (interactive, 1000). With every CPU taken, its driver and first
+# executor wait in the queue, next to the pipeline's gated executors.
+
+# %% helper
+def beat_notebook_waits(s, d):
+    s.play(FadeIn(d.jhub), GrowArrow(d.to_q_n), run_time=0.8)
+    pulse = Dot(color=NB_C, radius=0.1).set_z_index(FOCUS_Z).move_to(d.jhub[0].get_bottom())
+    s.play(MoveAlongPath(pulse, Line(d.jhub[0].get_bottom(), [d.jhub[0].get_x(), d.cohort_box.get_top()[1], 0])), run_time=0.5)
+    s.play(FadeOut(pulse), run_time=0.2)
+    # the notebook's pods wait in the queue itself: on the lakehouse queue's row, right of its quota line
+    q = [np.array([d.cohort_box.get_right()[0] - 1.0 + i * 0.6, d.cq_spark.get_y(), 0]) for i in range(2)]
+    d.nb_wait = [pod(l, NB_C, p, dashed=True) for l, p in zip("DE", q)]
+    d.nb_wait_l = Tex(r"waiting", font_size=18, color=NB_C).set_z_index(FOCUS_Z).next_to(
+        VGroup(*d.nb_wait), UP, 0.1)
+    s.play(*[FadeIn(p, shift=DOWN * 0.15) for p in d.nb_wait], FadeIn(d.nb_wait_l), run_time=0.6)
+    s.say(r"A notebook starts Spark|It waits in Spark's queue, at interactive (1000)",
+          [d.jhub, d.to_q_n, d.cohort_box, d.cohort_t, d.cq_spark, *d.nb_wait, d.nb_wait_l, d.spark, *d.gated, d.gated_l])
+
+
+# %% [markdown]
+# ## Beat 7: idle again
+# The dashboard goes quiet and KEDA scales Trino's workers back to zero. Kueue orders a queue's pending workloads by
+# priority first, so the notebook (interactive) is admitted before the pipeline's gated executors (batch); they take
+# the 2 CPU left.
 
 # %% helper
 def beat_idle(s, d):
     s.say(r"Dashboard idle|KEDA scales Trino to zero", [d.trino, d.superset, d.sql, *d.workers, d.node, d.node_t, d.g_slots, d.share])
     s.play(LaggedStart(*[FadeOut(w, scale=0.5) for w in d.workers], lag_ratio=0.08), run_time=0.9)
+    s.say(r"The notebook goes first|Kueue admits by priority: interactive before batch",
+          [d.cohort_box, d.cohort_t, d.cq_spark, *d.nb_wait, d.nb_wait_l, d.jhub, d.node, d.node_t, d.g_slots, d.share,
+           d.spark, *d.gated, d.gated_l])
+    d.nb = [pod(l, NB_C, d.trino_slots[2 + i]) for i, l in enumerate("DE")]
+    s.play(FadeOut(d.nb_wait_l), *[ReplacementTransform(d.nb_wait[i], d.nb[i]) for i in range(2)], run_time=0.9)
     back = [pod("E", SPARK_C, d.trino_slots[i]) for i in range(2)]
     s.play(FadeOut(d.gated_l), *[ReplacementTransform(d.gated[i], back[i]) for i in range(2)], run_time=0.9)
-    s.say(r"Spark grows back", [d.spark, d.cq_spark, d.node, d.node_t, d.g_slots, d.share, *d.apps[1], *back])
+    s.say(r"Then Spark grows back|Into the CPU the notebook left",
+          [d.spark, d.cq_spark, d.node, d.node_t, d.g_slots, d.share, *d.apps[1], *back, *d.nb])
     s.say(r"Trino gets its CPU in about a minute|Spark loses 2 executors, not the run")
 
 
@@ -399,5 +435,5 @@ class ComputeSharing(SpotlightScene):
         self.start()
         d = build_diagram()
         for beat in (beat_layout, beat_data_flow, beat_spark_fills, beat_dashboard_query, beat_partial_preemption,
-                     beat_idle):
+                     beat_notebook_waits, beat_idle):
             beat(self, d)
