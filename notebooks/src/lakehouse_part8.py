@@ -374,8 +374,9 @@ def beat_partial_preemption(s, d):
           [d.node, d.node_t, d.g_slots, *survivors, d.apps[1][0], *d.workers[:4], *d.pending[4:]])
     s.play(*[ReplacementTransform(d.pending[i], d.workers[i]) for i in range(4, 8)], run_time=0.9)
     # Dynamic Allocation still wants those executors back: their replacements stay gated in the Spark box
-    d.gated = [pod("E", SPARK_C, np.array([5.0 + (i - 0.5) * 0.66, 0.8, 0]), dashed=True) for i in range(2)]
-    d.gated_l = Tex(r"gated", font_size=19, color=SPARK_C).set_z_index(FOCUS_Z).next_to(VGroup(*d.gated), RIGHT, 0.12)
+    # (the Operator box's left half is kept for a notebook's suspended app, beat 6)
+    d.gated = [pod("E", SPARK_C, np.array([5.45 + i * 0.6, 0.8, 0]), dashed=True) for i in range(2)]
+    d.gated_l = Tex(r"gated", font_size=18, color=SPARK_C).set_z_index(FOCUS_Z).next_to(VGroup(*d.gated), UP, 0.08)
     s.play(*[FadeIn(g, shift=DOWN * 0.15) for g in d.gated], FadeIn(d.gated_l), run_time=0.6)
     s.say(r"Trino runs 8 workers|Spark's replacements wait, gated",
           [d.trino, *d.workers, d.node, d.node_t, d.g_slots, d.spark, *d.gated, d.gated_l])
@@ -387,8 +388,9 @@ def beat_partial_preemption(s, d):
 # %% [markdown]
 # ## Beat 6: a notebook waits
 # Meanwhile a notebook starts Spark: JupyterHub creates a Spark Connect server for that user, a SparkApplication the
-# Spark Operator runs like any other, in Spark's ClusterQueue (`lakehouse`) but at Trino's priority (interactive, 1000). With every CPU taken, its driver and first
-# executor wait in the queue, next to the pipeline's gated executors.
+# Spark Operator runs like any other, in Spark's ClusterQueue (`lakehouse`) but at Trino's priority (interactive, 1000).
+# With every CPU taken, Kueue keeps the application suspended (no pods yet) while its Workload waits in the queue; it
+# is drawn in the Operator box, next to the pipeline's gated executors.
 
 # %% helper
 def beat_notebook_waits(s, d):
@@ -398,13 +400,14 @@ def beat_notebook_waits(s, d):
     s.play(pulse.animate.move_to(a), run_time=0.3)
     s.play(MoveAlongPath(pulse, Line(a, b)), run_time=0.5)
     s.play(FadeOut(pulse), run_time=0.2)
-    # the notebook's pods wait in the queue itself: on the lakehouse queue's row, right of its quota line
-    q = [np.array([d.cohort_box.get_right()[0] - 1.0 + i * 0.6, d.cq_spark.get_y(), 0]) for i in range(2)]
+    # the notebook's app sits with the Operator, next to the pipeline's gated executors: Kueue keeps an unadmitted
+    # SparkApplication suspended, so the Operator hasn't submitted it and it has no pods yet; its Workload is queued
+    q = [np.array([3.95 + i * 0.6, 0.8, 0]) for i in range(2)]
     d.nb_wait = [pod(l, NB_C, p, dashed=True) for l, p in zip("DE", q)]
-    d.nb_wait_l = Tex(r"waiting", font_size=18, color=NB_C).set_z_index(FOCUS_Z).next_to(
-        VGroup(*d.nb_wait), UP, 0.1)
+    d.nb_wait_l = Tex(r"suspended", font_size=18, color=NB_C).set_z_index(FOCUS_Z).next_to(
+        VGroup(*d.nb_wait), UP, 0.08)
     s.play(*[FadeIn(p, shift=DOWN * 0.15) for p in d.nb_wait], FadeIn(d.nb_wait_l), run_time=0.6)
-    s.say(r"A notebook starts Spark|The Operator runs its server; it waits in Spark's queue",
+    s.say(r"A notebook starts Spark|Its SparkApplication waits, suspended, in Spark's queue",
           [d.jhub, d.to_q_n, d.spark, d.to_q_s, d.cohort_box, d.cohort_t, d.cq_spark, *d.nb_wait, d.nb_wait_l, *d.gated, d.gated_l])
 
 
