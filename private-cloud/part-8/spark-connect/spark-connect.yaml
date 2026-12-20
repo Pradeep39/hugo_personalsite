@@ -65,6 +65,7 @@ spec:
     # so an idle notebook session gives the cluster back (found in the first test: 6 executors stayed after the query)
     spark.dynamicAllocation.shuffleTracking.timeout: 120s
     spark.dynamicAllocation.executorIdleTimeout: 60s
+    spark.dynamicAllocation.cachedExecutorIdleTimeout: 30min   # executors holding cached data: by default, kept forever
     spark.dynamicAllocation.schedulerBacklogTimeout: 2s
     spark.decommission.enabled: 'true'
     spark.storage.decommission.enabled: 'true'
