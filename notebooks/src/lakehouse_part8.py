@@ -166,24 +166,25 @@ def cq_row(cohort_box, name, prio, quota, color, y):
 
 def build_diagram():
     d = SimpleNamespace()
-    # consumers and engines
-    d.superset = component(r"Superset", r"dashboards", [-5.0, 3.15, 0], 3.0, 1.0, TEAL_C, icon="superset.png",
+    # consumers and engines, in two rows: each row shares one centre line and one height
+    TOP_Y, TOP_H, MID_Y, MID_H = 3.3, 1.08, 1.35, 1.75
+    d.superset = component(r"Superset", r"dashboards", [-5.0, TOP_Y, 0], 3.3, TOP_H, TEAL_C, icon="superset.png",
                            icon_h=0.36)
-    d.datahub = component(r"DataHub", r"lineage $\cdot$ catalog", [0, 3.36, 0], 3.6, 1.08, HUB_C,
+    d.datahub = component(r"DataHub", r"lineage $\cdot$ catalog", [0, TOP_Y, 0], 3.6, TOP_H, HUB_C,
                           icon="datahub.svg", icon_h=0.4)
-    d.trino = component(r"Trino", r"coordinator", [-5.0, 1.3, 0], 3.3, 1.8, TRINO_C,
+    d.trino = component(r"Trino", r"coordinator", [-5.0, MID_Y, 0], 3.3, MID_H, TRINO_C,
                         icon="trino-alt.svg", icon_h=0.42, sub_icon=("keda.png", r"KEDA scales 0--8 workers"))
-    d.jhub = component(r"JupyterHub", r"Spark Connect $\cdot$ interactive (1000)", [5.0, 3.15, 0], 3.3, 1.0, NB_C,
+    d.jhub = component(r"JupyterHub", r"Spark Connect $\cdot$ interactive (1000)", [5.0, TOP_Y, 0], 3.3, TOP_H, NB_C,
                        icon="jupyter.svg", icon_h=0.4)
-    d.spark = component(r"Operator", r"pipelines, Dynamic Allocation", [5.0, 1.3, 0], 3.3, 1.8, SPARK_C,
+    d.spark = component(r"Operator", r"pipelines, Dynamic Allocation", [5.0, MID_Y, 0], 3.3, MID_H, SPARK_C,
                         icon="spark.svg", icon_h=0.46)
     # the Kueue cohort
-    d.cohort_box = RoundedRectangle(width=5.2, height=1.75, corner_radius=0.18, color=KUEUE_C, stroke_width=3,
-                                    fill_color=KUEUE_C, fill_opacity=0.10).move_to([0, 1.475, 0])
+    d.cohort_box = RoundedRectangle(width=5.2, height=MID_H, corner_radius=0.18, color=KUEUE_C, stroke_width=3,
+                                    fill_color=KUEUE_C, fill_opacity=0.10).move_to([0, MID_Y, 0])
     d.cohort_t = row(logo("kueue.svg", 0.4), Tex(r"Kueue cohort \texttt{lakehouse}", font_size=28)).next_to(
         d.cohort_box.get_top(), DOWN, 0.1)
-    d.cq_trino = cq_row(d.cohort_box, r"\texttt{trino}", r"interactive (1000)", r"4090: 4 CPU", TRINO_C, 1.53)
-    d.cq_spark = cq_row(d.cohort_box, r"\texttt{lakehouse}", r"batch (100)", r"Pis: 7 CPU, then 4090: 12 CPU", SPARK_C, 0.95)
+    d.cq_trino = cq_row(d.cohort_box, r"\texttt{trino}", r"interactive (1000)", r"4090: 4 CPU", TRINO_C, MID_Y + 0.05)
+    d.cq_spark = cq_row(d.cohort_box, r"\texttt{lakehouse}", r"batch (100)", r"Pis: 7 CPU, then 4090: 12 CPU", SPARK_C, MID_Y - 0.53)
     # compute: the GPU node and the Pis
     d.node = RoundedRectangle(width=6.4, height=2.05, corner_radius=0.18, color=GREY_B, stroke_width=2,
                               fill_color=GREY_E, fill_opacity=0.6).move_to([-3.45, -1.05, 0])
@@ -326,7 +327,7 @@ def beat_dashboard_query(s, d):
     w_pos = []                                          # workers 0-3 take Trino's idle slots, 4-7 the borrowed two
     for p in d.trino_slots[2:] + d.trino_slots[:2]:
         w_pos += [p + LEFT * half / 2, p + RIGHT * half / 2]
-    wait_pos = [np.array([-5.0 + (i - 3.5) * 0.36, 0.72, 0]) for i in range(8)]
+    wait_pos = [np.array([-5.0 + (i - 3.5) * 0.36, 0.8, 0]) for i in range(8)]
     d.pending = [pod("W", TRINO_C, p, width=half + 0.04, dashed=True) for p in wait_pos]
     s.play(LaggedStart(*[FadeIn(p, shift=DOWN * 0.15) for p in d.pending], lag_ratio=0.1), run_time=0.8)
     d.workers = [pod("W", TRINO_C, p, width=half + 0.04) for p in w_pos]
@@ -373,7 +374,7 @@ def beat_partial_preemption(s, d):
           [d.node, d.node_t, d.g_slots, *survivors, d.apps[1][0], *d.workers[:4], *d.pending[4:]])
     s.play(*[ReplacementTransform(d.pending[i], d.workers[i]) for i in range(4, 8)], run_time=0.9)
     # Dynamic Allocation still wants those executors back: their replacements stay gated in the Spark box
-    d.gated = [pod("E", SPARK_C, np.array([5.0 + (i - 0.5) * 0.66, 0.72, 0]), dashed=True) for i in range(2)]
+    d.gated = [pod("E", SPARK_C, np.array([5.0 + (i - 0.5) * 0.66, 0.8, 0]), dashed=True) for i in range(2)]
     d.gated_l = Tex(r"gated", font_size=19, color=SPARK_C).set_z_index(FOCUS_Z).next_to(VGroup(*d.gated), RIGHT, 0.12)
     s.play(*[FadeIn(g, shift=DOWN * 0.15) for g in d.gated], FadeIn(d.gated_l), run_time=0.6)
     s.say(r"Trino runs 8 workers|Spark's replacements wait, gated",
