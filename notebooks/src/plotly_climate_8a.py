@@ -46,6 +46,17 @@ def q(sql):
     return spark.sql(sql).toPandas()
 
 
+def bubble_sizes(fig, sizeref, sizemin):
+    \"\"\"Diameter-mode bubble sizing on the figure and on every animation frame (Plotly Express writes its own marker
+    sizing into each frame, which would replace a figure-level setting as soon as the animation moves).\"\"\"
+    marker = {"sizemode": "diameter", "sizeref": sizeref, "sizemin": sizemin}
+    fig.update_traces(marker=marker)
+    for frame in fig.frames:
+        for trace in frame.data:
+            trace.marker.update(marker)
+    return fig
+
+
 REGION = {  # US Census regions, for the bubbles' colours
     **dict.fromkeys("CT ME MA NH RI VT NJ NY PA".split(), "Northeast"),
     **dict.fromkeys("IL IN MI OH WI IA KS MN MO NE ND SD".split(), "Midwest"),
@@ -138,9 +149,9 @@ fig = px.scatter(state_decade, x="high_f", y="prcp_in", size="size", color="stat
                              "decade_label": False, "state_title": False, "state": False},
                  title="Every state, decade by decade (bubble size: how much warmer than its first decade)", height=680)
 # up to ~90 px across: every 0.1 °F adds ~2 px of width (0.01 °F would be a fifth of a pixel: the hover has the value)
-fig.update_traces(marker={"sizemode": "diameter", "sizeref": state_decade["size"].max() / 90, "sizemin": 6,
-                          "line": {"width": 0.5, "color": "white"}},
-                  textposition="middle center", textfont={"size": 9, "color": "white"})
+bubble_sizes(fig, state_decade["size"].max() / 90, 6)
+fig.update_traces(marker={"line": {"width": 0.5, "color": "white"}}, textposition="middle center",
+                  textfont={"size": 9, "color": "white"})
 fig.update_layout(legend={"font": {"size": 10}, "itemsizing": "constant"})
 fig.show()"""),
 
@@ -202,8 +213,8 @@ has the warming to a hundredth of a degree."""),
                     title="Six dimensions: warmth, precipitation, snowfall, warming (size), state, decade", height=720)
 # the same scale as the bubble chart, smaller overall because perspective already shrinks the far bubbles:
 # up to ~50 px, about 1 px per 0.1 °F; the hover has the value to a hundredth of a degree
-fig.update_traces(marker={"sizemode": "diameter", "sizeref": state_decade["size"].max() / 50, "sizemin": 5},
-                  textposition="middle center", textfont={"size": 9})
+bubble_sizes(fig, state_decade["size"].max() / 50, 5)
+fig.update_traces(textposition="middle center", textfont={"size": 9})
 fig.update_layout(legend={"font": {"size": 10}, "itemsizing": "constant"})
 fig.show()"""),
     new_markdown_cell("""---
