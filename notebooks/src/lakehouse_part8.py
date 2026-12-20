@@ -258,7 +258,7 @@ def beat_layout(s, d):
 # %% [markdown]
 # ## Beat 2: the data flow
 # Superset queries Trino, both engines go through Kueue to the compute and read and write the same Iceberg tables
-# through one REST catalog; DataHub gets Spark's lineage and pulls everything else with its connectors.
+# through one REST catalog. (DataHub's lineage comes last, in beat 8, so the middle stays on Kueue.)
 
 # %% helper
 def beat_data_flow(s, d):
@@ -274,9 +274,6 @@ def beat_data_flow(s, d):
         s.play(ring.animate.set_stroke(width=8), run_time=0.3)
         s.play(ring.animate.set_stroke(width=4), run_time=0.3)
     s.play(FadeOut(ring), d.catalog[1].animate.set_color(WHITE), run_time=0.5)
-    s.say(r"DataHub tracks lineage and metadata|Spark pushes lineage; connectors pull the rest",
-          [d.datahub, d.lineage, d.ingest, d.ingest_l, d.spark])
-    s.play(Create(d.lineage[0]), FadeIn(d.lineage[1]), Create(d.ingest), FadeIn(d.ingest_l), run_time=1.2)
 
 
 # %% [markdown]
@@ -461,6 +458,19 @@ def beat_idle(s, d):
     s.say(r"Trino and the notebook get their CPU in minutes|The pipeline loses executors, not its run")
 
 
+# %% [markdown]
+# ## Beat 8: DataHub
+# Last, apart from the compute story: DataHub records where everything came from. Spark pushes its lineage while it
+# runs; DataHub's connectors pull the rest (Superset, Trino, the Iceberg catalog).
+
+# %% helper
+def beat_datahub(s, d):
+    s.say(r"DataHub tracks lineage and metadata|Spark pushes lineage; connectors pull the rest",
+          [d.datahub, d.lineage, d.ingest, d.ingest_l, d.spark])
+    s.play(Create(d.lineage[0]), FadeIn(d.lineage[1]), Create(d.ingest), FadeIn(d.ingest_l), run_time=1.2)
+    s.wait(1.0)
+
+
 # %% scene ComputeSharing
 class ComputeSharing(SpotlightScene):
     """Spark and Trino share one Kueue cohort; a dashboard query reclaims Trino's share by partial preemption."""
@@ -469,5 +479,5 @@ class ComputeSharing(SpotlightScene):
         self.start()
         d = build_diagram()
         for beat in (beat_layout, beat_data_flow, beat_spark_fills, beat_dashboard_query, beat_partial_preemption,
-                     beat_notebook_starts, beat_idle):
+                     beat_notebook_starts, beat_idle, beat_datahub):
             beat(self, d)
