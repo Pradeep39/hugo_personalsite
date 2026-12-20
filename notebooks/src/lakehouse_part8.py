@@ -422,7 +422,7 @@ def beat_notebook_starts(s, d):
     victims = d.apps[1][3:5]                             # the pipeline's two youngest executors left
     keep = d.apps[1][1:3]
     marks = [SurroundingRectangle(v, color=YELLOW, buff=0.05, corner_radius=0.08).set_z_index(FOCUS_Z) for v in victims]
-    s.say(r"Partial preemption again|The pipeline's youngest executors make room",
+    s.say(r"Partial preemption again|App 3 again, down to its floor of 2 executors",
           [d.node, d.node_t, d.g_slots, d.share, *d.apps[1][:5], *marks, d.spark, *d.gated, d.gated_l, *nb_wait, nb_wait_l])
     s.play(*[Create(m) for m in marks], Indicate(d.apps[1][0], color=GREEN, scale_factor=1.15), run_time=0.8)
     blocks = [(Square(0.1, color=YELLOW, fill_opacity=1, stroke_width=0).move_to(v.get_center()).set_z_index(FOCUS_Z + 1), t)
@@ -438,31 +438,31 @@ def beat_notebook_starts(s, d):
     s.play(*[FadeIn(g, shift=DOWN * 0.15) for g in more], d.gated_l.animate.next_to(VGroup(*d.gated, *more), UP, 0.08),
            run_time=0.6)
     d.gated += more
-    s.say(r"The notebook is admitted|The pipeline keeps its driver; 4 executors wait, gated",
+    s.say(r"The notebook is admitted|App 3 keeps its driver; 4 executors wait, gated",
           [d.jhub, d.node, d.node_t, d.g_slots, *d.nb, *d.apps[1][:3], d.spark, *d.gated, d.gated_l])
 
 
 # %% [markdown]
 # ## Beat 7: Trino scales down, in two steps
-# Fewer queries: KEDA holds 4 of Trino's 8 workers, and 2 CPU of Trino's share goes idle; the pipeline's gated
-# executors borrow it while the notebook keeps running. Then the dashboard goes idle, KEDA scales Trino to zero, and
-# the last two grow back into the rest.
+# Kueue takes every loss from the youngest pipeline that can give it (app 3, whose floor of 2 executors keeps it from
+# being evicted whole), so app 3 is missing 4 executors and asks for them back as one workload slice. Fewer queries:
+# KEDA holds 4 of Trino's 8 workers, and the 2 CPU that frees aren't enough for that slice, so nothing moves. Then the
+# dashboard goes idle, KEDA scales Trino to zero, and all 4 come back together while the notebook keeps running.
+# (Measured on the cluster, 2026-12-20: homelab-k8s-upgrade/lakehouse/blog/simulation-2026-12-20/.)
 
 # %% helper
 def beat_idle(s, d):
     s.say(r"Fewer queries|KEDA holds 4 of 8 Trino workers", [d.trino, d.superset, d.sql, *d.workers, d.node, d.node_t, d.g_slots, d.share])
     s.play(LaggedStart(*[FadeOut(w, scale=0.5) for w in d.workers[4:]], lag_ratio=0.1), run_time=0.8)
-    back = [pod(sub("E", 3), SPARK_C, d.trino_slots[i]) for i in range(2)]
-    s.play(*[ReplacementTransform(d.gated[i], back[i]) for i in range(2)],
-           d.gated_l.animate.next_to(VGroup(*d.gated[2:]), UP, 0.08), run_time=0.9)
-    s.say(r"The pipeline grows back, in part|2 executors borrow Trino's idle CPU",
-          [d.spark, d.cq_spark, d.node, d.node_t, d.g_slots, d.share, *back, *d.workers[:4], *d.nb, *d.gated[2:], d.gated_l])
+    s.play(*[Indicate(g, color=SPARK_C, scale_factor=1.1) for g in d.gated], run_time=0.8)
+    s.say(r"Not yet|App 3 asks for all 4 executors back at once",
+          [d.spark, *d.gated, d.gated_l, d.node, d.node_t, d.g_slots, d.share, *d.workers[:4], *d.apps[1][:3], *d.nb])
     s.say(r"Dashboard idle|KEDA scales Trino to zero", [d.trino, d.superset, d.sql, *d.workers[:4], d.node, d.node_t, d.g_slots, d.share])
     s.play(LaggedStart(*[FadeOut(w, scale=0.5) for w in d.workers[:4]], lag_ratio=0.1), run_time=0.8)
-    back2 = [pod(sub("E", 3), SPARK_C, d.trino_slots[2 + i]) for i in range(2)]
-    s.play(FadeOut(d.gated_l), *[ReplacementTransform(d.gated[2 + i], back2[i]) for i in range(2)], run_time=0.9)
-    s.say(r"Spark grows back|The notebook keeps running", [d.spark, d.cq_spark, d.node, d.node_t, d.g_slots, d.share,
-                                                           *d.apps[1][:3], *back, *back2, *d.nb])
+    back = [pod(sub("E", 3), SPARK_C, d.trino_slots[i]) for i in range(4)]
+    s.play(FadeOut(d.gated_l), *[ReplacementTransform(d.gated[i], back[i]) for i in range(4)], run_time=1.0)
+    s.say(r"Spark grows back|App 3's 4 executors return together", [d.spark, d.cq_spark, d.node, d.node_t, d.g_slots, d.share,
+                                                                    *d.apps[1][:3], *back, *d.nb])
     s.say(r"Trino and the notebook get their CPU in minutes|The pipeline loses executors, not its run")
 
 
