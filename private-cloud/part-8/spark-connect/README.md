@@ -1,4 +1,15 @@
-# Spark Connect for the notebooks (prototype, 2026-12-19)
+# Spark Connect for the notebooks (prototype, 2026-12-19; shared server retired 2026-12-20)
+
+> **Retired.** The shared server `spark-connect` was deleted on 2026-12-20: every JupyterHub user now gets a server of
+> their own, started and stopped with their notebook server (`blog-animations/jupyterhub/spark_connect_users.py`,
+> hub pre-spawn and post-stop hooks, `SPARK_REMOTE` set in the notebook). `spark-connect.yaml` stays as the record of
+> the prototype; the ConfigMap `spark-connect` (`connect_server.py`) is still used by every per-user server, so keep it.
+> The Service `spark-connect` remains and selects nothing. (The LocalQueue `spark` it used is the pipelines' own.)
+>
+> Found while retiring it: with the shared driver (2867Mi), two per-user drivers (2432Mi each) and a scale-up slice of
+> driver + 4 executors (11392Mi), the pi-workers flavor's 16Gi memory quota came up about 300Mi short. The slice
+> stayed pending for 22 minutes: it can't change flavor (slices keep the original's), and nothing of lower priority
+> was running to preempt. Memory, not CPU, is what limits concurrent notebook users on the Pis.
 
 Notebooks get Spark through **Spark Connect**: one server in `lakehouse`, run as an ordinary SparkApplication so Kueue
 manages it, at Trino's priority (`interactive`, 1000) in the same ClusterQueue as the batch pipelines (`batch`, 100).
