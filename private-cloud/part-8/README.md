@@ -109,19 +109,13 @@ The REST API keeps password login for `admin`, which DataHub's Superset ingestio
 ## 6. DataHub
 
 ```sh
-kubectl create namespace datahub && kubectl label namespace datahub istio.io/dataplane-mode=ambient
-kubectl apply -f datahub/10-opensearch.yaml -f datahub/20-kafka.yaml
-superset/create-db.sh datahub                     # copy the password into Secret datahub/datahub-postgres
-helm repo add datahub https://helm.datahubproject.io
-helm install datahub datahub/datahub --version 1.1.16 -n datahub -f datahub/datahub-values.yaml
-kubectl -n lakehouse create configmap datahub-recipes --from-file=datahub/ingestion/ --dry-run=client -o yaml | kubectl apply -f -
-kubectl apply -f datahub/ingestion/ingest-job.yaml
+ADMIN_LOGIN=<your GitHub login> datahub/install.sh
 ```
 
-- The chart's Services default to `LoadBalancer`; the values set `ClusterIP` so they don't take MetalLB addresses.
-- The Spark job reports lineage with `spark.extraListeners=datahub.spark.DatahubSparkListener` and needs
-  `spark.datahub.metadata.dataset.hivePlatformAlias=iceberg`, or its tables never meet the ones from the Iceberg source.
-- The listener prints its configuration, token included, in the driver log.
+One script installs DataHub with its own OpenSearch and Kafka, a database in the shared PostgreSQL, sign-in through
+Dex, an API token, the ingestion of the Iceberg catalog, Trino and Superset, and the governance (domain, layer tags,
+data product). See [`datahub/README.md`](datahub/README.md) for each step, the Dex client entry it needs first, and
+the Spark listener settings that give clean lineage.
 
 ## 7. Gateway
 
