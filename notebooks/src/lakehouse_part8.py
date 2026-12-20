@@ -241,13 +241,15 @@ def build_diagram():
 
 # %% [markdown]
 # ## Beat 1: the layout
-# Storage and compute first, then the cohort with its two queues, then the engines and the consumers (JupyterHub's
+# The first frame is the storage Part 7 built (RustFS and its Iceberg REST catalog); then compute, then the cohort with its two queues, then the engines and the consumers (JupyterHub's
 # notebooks start Spark through the Spark Operator, like the pipelines).
 
 # %% helper
 def beat_layout(s, d):
-    s.play(LaggedStart(FadeIn(d.store), FadeIn(d.store_t), FadeIn(d.node), FadeIn(d.node_t), FadeIn(d.pis),
-                       FadeIn(d.pis_t), lag_ratio=0.15), run_time=1.6)
+    # the first frame is Part 7's foundation, already built: RustFS with its Iceberg REST catalog
+    s.add(d.store, d.store_t)
+    s.wait(1.2)
+    s.play(LaggedStart(FadeIn(d.node), FadeIn(d.node_t), FadeIn(d.pis), FadeIn(d.pis_t), lag_ratio=0.15), run_time=1.3)
     s.play(FadeIn(d.g_slots, lag_ratio=0.03), FadeIn(d.pi_slots, lag_ratio=0.05), FadeIn(d.share), run_time=1.0)
     s.play(FadeIn(d.cohort_box), FadeIn(d.cohort_t), run_time=0.8)
     s.play(FadeIn(d.cq_trino, shift=RIGHT * 0.2), FadeIn(d.cq_spark, shift=RIGHT * 0.2), run_time=0.8)
