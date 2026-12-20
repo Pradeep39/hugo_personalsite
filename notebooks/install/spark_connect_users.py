@@ -31,6 +31,8 @@ MANAGED_BY = {"app.kubernetes.io/managed-by": "jupyterhub-spark-connect"}
 SPARK_CONF = {
     "spark.plugins": "org.apache.spark.sql.connect.SparkConnectPlugin",
     "spark.connect.grpc.binding.port": str(PORT),
+    # Spark adds 40% to a Python app's driver by default; here the Python part is only a launcher, the work is the JVM's
+    "spark.driver.memoryOverheadFactor": "0.1",
     "spark.jars.packages": ",".join([
         "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.12.0", "org.apache.iceberg:iceberg-aws-bundle:1.12.0",
         "org.apache.hadoop:hadoop-aws:3.4.2", "software.amazon.awssdk:s3-transfer-manager:2.54.17",
@@ -69,9 +71,12 @@ SPARK_CONF = {
     "spark.storage.decommission.shuffleBlocks.enabled": "true",
     "spark.storage.decommission.rddBlocks.enabled": "true",
 }
-# The driver sizes a user can pick (JupyterHub's profile option "spark_driver"). A Pi worker has 8 GB in all, so the
-# large drivers carry an amd64 node selector: it rules out Kueue's pi-workers flavor and they land on the GPU node.
-DRIVER_SIZES = {"2g": {}, "4g": {}, "8g": {"kubernetes.io/arch": "amd64"}, "16g": {"kubernetes.io/arch": "amd64"}}
+# The driver sizes a user can pick (JupyterHub's profile option "spark_driver"). A Pi worker has 8 GB in all and only
+# a few free, so everything above 2 GB carries an amd64 node selector: it rules out Kueue's pi-workers flavor (Kueue
+# checks quota, not whether a node can fit the pod) and those drivers land on the GPU node. A 4 GB driver on the Pis
+# asked for 5.6 GiB with Spark's default overhead for Python apps and found no Pi with room (2026-12-20).
+AMD64 = {"kubernetes.io/arch": "amd64"}
+DRIVER_SIZES = {"2g": {}, "4g": AMD64, "8g": AMD64, "16g": AMD64}
 DEFAULT_DRIVER = "2g"
 S3_ENV = {"envFrom": [{"secretRef": {"name": "lakehouse-s3"}}], "env": [{"name": "AWS_REGION", "value": "us-east-1"}]}
 
