@@ -58,16 +58,21 @@ SPARK_CONF = {
         "software.amazon.awssdk.auth.credentials.EnvironmentVariableCredentialsProvider",
     "spark.sql.shuffle.partitions": "24",
     "spark.scheduler.mode": "FAIR",                    # one user's notebook can still run several queries at once
-    "spark.driver.maxResultSize": "512m",              # a collect() too big for the driver fails, not the driver
+    # spark.driver.maxResultSize: a quarter of the driver (set per server below), so a collect() too big fails, not the driver
     "spark.dynamicAllocation.shuffleTracking.enabled": "true",
     "spark.dynamicAllocation.shuffleTracking.timeout": "120s",
     "spark.dynamicAllocation.executorIdleTimeout": "60s",
+    "spark.dynamicAllocation.cachedExecutorIdleTimeout": "30min",   # a forgotten cache() lets go after 30 idle minutes
     "spark.dynamicAllocation.schedulerBacklogTimeout": "2s",
     "spark.decommission.enabled": "true",
     "spark.storage.decommission.enabled": "true",
     "spark.storage.decommission.shuffleBlocks.enabled": "true",
     "spark.storage.decommission.rddBlocks.enabled": "true",
 }
+# The driver sizes a user can pick (JupyterHub's profile option "spark_driver"). A Pi worker has 8 GB in all, so the
+# large drivers carry an amd64 node selector: it rules out Kueue's pi-workers flavor and they land on the GPU node.
+DRIVER_SIZES = {"2g": {}, "4g": {}, "8g": {"kubernetes.io/arch": "amd64"}, "16g": {"kubernetes.io/arch": "amd64"}}
+DEFAULT_DRIVER = "2g"
 S3_ENV = {"envFrom": [{"secretRef": {"name": "lakehouse-s3"}}], "env": [{"name": "AWS_REGION", "value": "us-east-1"}]}
 
 _api = None
@@ -87,7 +92,8 @@ def names(username):
             "remote": f"sc://spark-connect-{s}.{NAMESPACE}.svc:{PORT}"}
 
 
-def _application(username, n):
+def _application(username, n, driver_memory):
+    selector = DRIVER_SIZES[driver_memory]
     labels = {**MANAGED_BY, APP_LABEL: n["slug"], "kueue.x-k8s.io/queue-name": n["queue"],
               "kueue.x-k8s.io/priority-class": "interactive"}
     return {
@@ -101,10 +107,13 @@ def _application(username, n):
             "mainApplicationFile": "local:///opt/connect/connect_server.py",
             "restartPolicy": {"type": "OnFailure", "onFailureRetries": 3, "onFailureRetryInterval": 30,
                               "onSubmissionFailureRetries": 3, "onSubmissionFailureRetryInterval": 30},
-            "sparkConf": dict(SPARK_CONF),
+            "sparkConf": {**SPARK_CONF, "spark.driver.maxResultSize": f"{int(driver_memory[:-1]) * 256}m"},  # a quarter
             "volumes": [{"name": "connect", "configMap": {"name": "spark-connect"}}],
-            "driver": {"cores": 1, "coreRequest": "500m", "memory": "2g", "serviceAccount": "spark-operator-spark",
+            "driver": {"cores": 1, "coreRequest": "500m", "memory": driver_memory, "serviceAccount": "spark-operator-spark",
                        "labels": {APP_LABEL: n["slug"]}, "volumeMounts": [{"name": "connect", "mountPath": "/opt/connect"}],
+                       **({"nodeSelector": dict(selector),
+                           "tolerations": [{"key": "dedicated", "operator": "Equal", "value": "gpu", "effect": "PreferNoSchedule"}]}
+                          if selector else {}),
                        **copy.deepcopy(S3_ENV)},
             "executor": {"cores": 1, "memory": "1600m", "terminationGracePeriodSeconds": 120, **copy.deepcopy(S3_ENV)},
             "dynamicAllocation": {"enabled": True, "initialExecutors": 0, "minExecutors": 0, "maxExecutors": 4},
@@ -140,18 +149,26 @@ async def _apps(custom, n):
     return r.get("items", [])
 
 
-async def ensure(username):
-    """The user's queue, Service and a running (or starting) server; returns the names (with SPARK_REMOTE)."""
+async def ensure(username, driver_memory=DEFAULT_DRIVER):
+    """The user's queue, Service and a running (or starting) server with a driver of driver_memory; a running server
+    of another size is replaced (driver memory can't change while it runs). Returns the names (with SPARK_REMOTE)."""
+    if driver_memory not in DRIVER_SIZES:
+        driver_memory = DEFAULT_DRIVER
     custom, core = await _apis()
     n = names(username)
     await _ensure_queue_and_service(custom, core, username, n)
     live = [a for a in await _apps(custom, n)
             if (a.get("status", {}).get("applicationState", {}).get("state") or "NEW")
             not in ("COMPLETED", "FAILED", "SUBMISSION_FAILED", "FAILING")]
-    if not live:
-        app = _application(username, n)
-        await custom.create_namespaced_custom_object("sparkoperator.k8s.io", "v1beta2", NAMESPACE, "sparkapplications", app)
-        log.info("Spark Connect for %s: created %s", username, app["metadata"]["name"])
+    if live and all(a["spec"]["driver"].get("memory") == driver_memory for a in live):
+        return n
+    for a in live:   # another size: replace it (the new one gets a fresh name)
+        await custom.delete_namespaced_custom_object("sparkoperator.k8s.io", "v1beta2", NAMESPACE, "sparkapplications",
+                                                     a["metadata"]["name"])
+        log.info("Spark Connect for %s: replaced %s (driver %s)", username, a["metadata"]["name"], a["spec"]["driver"].get("memory"))
+    app = _application(username, n, driver_memory)
+    await custom.create_namespaced_custom_object("sparkoperator.k8s.io", "v1beta2", NAMESPACE, "sparkapplications", app)
+    log.info("Spark Connect for %s: created %s (driver %s)", username, app["metadata"]["name"], driver_memory)
     return n
 
 
