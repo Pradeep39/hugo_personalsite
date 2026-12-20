@@ -400,8 +400,9 @@ def beat_partial_preemption(s, d):
 # JupyterHub creates the user's Spark Connect server, a SparkApplication the Spark Operator runs like any other, in
 # Spark's ClusterQueue (`lakehouse`) but at Trino's priority (interactive, 1000). The queue preempts within itself
 # (`withinClusterQueue: LowerPriority`), so the notebook waits only while Kueue makes room: its application is
-# suspended for a moment, Kueue partially preempts the pipeline again (its two youngest executors, decommissioned like
-# before) and admits the notebook's driver and executor in their place. Trino keeps all 8 workers throughout.
+# suspended for a moment, and in one decision Kueue takes app 3's youngest executor (down to its floor of 3) and app
+# 2's youngest, decommissioned like before, and admits the notebook's driver and executor in their place. Trino keeps
+# all 8 workers throughout.
 
 # %% helper
 def beat_notebook_starts(s, d):
@@ -419,14 +420,18 @@ def beat_notebook_starts(s, d):
     s.play(*[FadeIn(p, shift=DOWN * 0.15) for p in nb_wait], FadeIn(nb_wait_l), run_time=0.6)
     s.say(r"Suspended, for a moment|Kueue makes room before it admits the notebook",
           [d.spark, *nb_wait, nb_wait_l, *d.gated, d.gated_l, d.cohort_box, d.cohort_t, d.cq_spark])
-    victims = d.apps[1][3:5]                             # the pipeline's two youngest executors left
-    keep = d.apps[1][1:3]
+    # one decision, two pipelines (measured, run 5): app 3, the youngest, gives what it has above its floor of 3
+    # executors, its youngest one; app 2 gives the rest, its own youngest
+    victims = [d.apps[1][4], d.apps[0][-1]]
+    keeps = [d.apps[1][1:3], d.apps[0][1:3]]
     marks = [SurroundingRectangle(v, color=YELLOW, buff=0.05, corner_radius=0.08).set_z_index(FOCUS_Z) for v in victims]
-    s.say(r"Partial preemption again|App 3 again, down to its floor of 2 executors",
-          [d.node, d.node_t, d.g_slots, d.share, *d.apps[1][:5], *marks, d.spark, *d.gated, d.gated_l, *nb_wait, nb_wait_l])
-    s.play(*[Create(m) for m in marks], Indicate(d.apps[1][0], color=GREEN, scale_factor=1.15), run_time=0.8)
+    s.say(r"Partial preemption, across pipelines|App 3 gives 1, down to its floor of 3; app 2 gives 1",
+          [d.node, d.node_t, d.g_slots, d.share, *d.apps[1][:5], *d.apps[0], *marks, d.spark, *d.gated, d.gated_l,
+           *nb_wait, nb_wait_l])
+    s.play(*[Create(m) for m in marks], Indicate(d.apps[1][0], color=GREEN, scale_factor=1.15),
+           Indicate(d.apps[0][0], color=GREEN, scale_factor=1.15), run_time=0.8)
     blocks = [(Square(0.1, color=YELLOW, fill_opacity=1, stroke_width=0).move_to(v.get_center()).set_z_index(FOCUS_Z + 1), t)
-              for v in victims for t in keep]
+              for v, keep in zip(victims, keeps) for t in keep]
     s.add(*[b for b, _ in blocks])
     s.play(LaggedStart(*[b.animate.move_to(t.get_center()) for b, t in blocks], lag_ratio=0.15), run_time=1.2)
     s.play(*[FadeOut(b) for b, _ in blocks], *[FadeOut(m) for m in marks], *[FadeOut(v, scale=0.5) for v in victims],
@@ -434,36 +439,37 @@ def beat_notebook_starts(s, d):
     # admitted: the notebook's pods take the freed slots, and the pipeline's two replacements join the gated row
     d.nb = [pod(sub(l, 4), NB_C, v.get_center()) for l, v in zip("DE", victims)]
     s.play(FadeOut(nb_wait_l), *[ReplacementTransform(nb_wait[i], d.nb[i]) for i in range(2)], run_time=0.9)
-    more = [pod(sub("E", 3), SPARK_C, d.gated_pos[2 + i], dashed=True) for i in range(2)]
+    more = [pod(sub("E", 3), SPARK_C, d.gated_pos[2], dashed=True), pod(sub("E", 2), SPARK_C, d.gated_pos[3], dashed=True)]
     s.play(*[FadeIn(g, shift=DOWN * 0.15) for g in more], d.gated_l.animate.next_to(VGroup(*d.gated, *more), UP, 0.08),
            run_time=0.6)
     d.gated += more
-    s.say(r"The notebook is admitted|App 3 keeps its driver; 4 executors wait, gated",
-          [d.jhub, d.node, d.node_t, d.g_slots, *d.nb, *d.apps[1][:3], d.spark, *d.gated, d.gated_l])
+    s.say(r"The notebook is admitted|Each pipeline waits for its own executors: 3 of app 3's, 1 of app 2's",
+          [d.jhub, d.node, d.node_t, d.g_slots, *d.nb, *d.apps[1][:4], *d.apps[0][:-1], d.spark, *d.gated, d.gated_l])
 
 
 # %% [markdown]
 # ## Beat 7: Trino scales down, in two steps
-# Kueue takes every loss from the youngest pipeline that can give it (app 3, whose floor of 2 executors keeps it from
-# being evicted whole), so app 3 is missing 4 executors and asks for them back as one workload slice. Fewer queries:
-# KEDA holds 4 of Trino's 8 workers, and the 2 CPU that frees aren't enough for that slice, so nothing moves. Then the
-# dashboard goes idle, KEDA scales Trino to zero, and all 4 come back together while the notebook keeps running.
-# (Measured on the cluster, 2026-12-20: homelab-k8s-upgrade/lakehouse/blog/simulation-2026-12-20/.)
+# Each pipeline asks for its lost executors back as its own workload slice, admitted only whole: app 3's for 3, app
+# 2's for 1. Fewer queries: KEDA holds 4 of Trino's 8 workers, and the 2 CPU that frees fit app 2's slice but not app
+# 3's. Then the dashboard goes idle, KEDA scales Trino to zero, and app 3's 3 come back together while the notebook
+# keeps running. (Measured on the cluster, 2026-12-20: homelab-k8s-upgrade/lakehouse/blog/simulation-2026-12-20/.)
 
 # %% helper
 def beat_idle(s, d):
     s.say(r"Fewer queries|KEDA holds 4 of 8 Trino workers", [d.trino, d.superset, d.sql, *d.workers, d.node, d.node_t, d.g_slots, d.share])
     s.play(LaggedStart(*[FadeOut(w, scale=0.5) for w in d.workers[4:]], lag_ratio=0.1), run_time=0.8)
-    s.play(*[Indicate(g, color=SPARK_C, scale_factor=1.1) for g in d.gated], run_time=0.8)
-    s.say(r"Not yet|App 3 asks for all 4 executors back at once",
-          [d.spark, *d.gated, d.gated_l, d.node, d.node_t, d.g_slots, d.share, *d.workers[:4], *d.apps[1][:3], *d.nb])
+    e2 = pod(sub("E", 2), SPARK_C, d.trino_slots[0])
+    s.play(ReplacementTransform(d.gated[3], e2), d.gated_l.animate.next_to(VGroup(*d.gated[:3]), UP, 0.08), run_time=0.9)
+    s.play(*[Indicate(g, color=SPARK_C, scale_factor=1.1) for g in d.gated[:3]], run_time=0.8)
+    s.say(r"App 2's executor fits|App 3 asks for its 3 back at once: not yet",
+          [d.spark, *d.gated[:3], d.gated_l, d.node, d.node_t, d.g_slots, d.share, e2, *d.workers[:4], *d.apps[1][:4], *d.nb])
     s.say(r"Dashboard idle|KEDA scales Trino to zero", [d.trino, d.superset, d.sql, *d.workers[:4], d.node, d.node_t, d.g_slots, d.share])
     s.play(LaggedStart(*[FadeOut(w, scale=0.5) for w in d.workers[:4]], lag_ratio=0.1), run_time=0.8)
-    back = [pod(sub("E", 3), SPARK_C, d.trino_slots[i]) for i in range(4)]
-    s.play(FadeOut(d.gated_l), *[ReplacementTransform(d.gated[i], back[i]) for i in range(4)], run_time=1.0)
-    s.say(r"Spark grows back|App 3's 4 executors return together", [d.spark, d.cq_spark, d.node, d.node_t, d.g_slots, d.share,
-                                                                    *d.apps[1][:3], *back, *d.nb])
-    s.say(r"Trino and the notebook get their CPU in minutes|The pipeline loses executors, not its run")
+    back = [pod(sub("E", 3), SPARK_C, d.trino_slots[1 + i]) for i in range(3)]
+    s.play(FadeOut(d.gated_l), *[ReplacementTransform(d.gated[i], back[i]) for i in range(3)], run_time=1.0)
+    s.say(r"Spark grows back|App 3's 3 executors return together", [d.spark, d.cq_spark, d.node, d.node_t, d.g_slots, d.share,
+                                                                    *d.apps[1][:4], *back, e2, *d.nb])
+    s.say(r"Trino and the notebook get their CPU in minutes|The pipelines lose executors, not their runs")
 
 
 # %% [markdown]
