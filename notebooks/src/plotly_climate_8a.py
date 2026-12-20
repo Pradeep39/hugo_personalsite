@@ -98,9 +98,9 @@ fig.show()"""),
     new_markdown_cell("""## 2. Animated bubble chart: every state, decade by decade
 Each bubble is a state, in its own colour: its average daily high across, its average yearly precipitation up (rain
 and melted snow together), and its size **how much warmer the state is than in its first decade on record** (the
-1900s for almost every state). The bubble's diameter grows in a straight line with that warming, so every 0.1 °F adds
-the same width at any size and a decade cooler than the state's first one is visibly smaller; the exact value is in the
-hover. Station-years count only with all twelve months reported
+1900s for almost every state). The bubble's diameter grows in a straight line with that warming, about 2 pixels for
+every 0.1 °F at any size, and a decade cooler than the state's first one is visibly smaller; each bubble carries its
+state's code, and the hover has the value to a hundredth of a degree. Station-years count only with all twelve months reported
 (`noaa_gold.station_monthly`). Click a state in the legend to hide it, double-click to see it alone."""),
     new_code_cell("""state_decade = q(\"\"\"
     WITH station_year AS (
@@ -127,6 +127,7 @@ STATE_COLORS = px.colors.qualitative.Dark24 + px.colors.qualitative.Light24     
 states = sorted(state_decade.state_title.unique())
 color_map = {st: STATE_COLORS[i % len(STATE_COLORS)] for i, st in enumerate(states)}
 fig = px.scatter(state_decade, x="high_f", y="prcp_in", size="size", color="state_title", hover_name="state_title",
+                 text="state",
                  animation_frame="decade_label", animation_group="state", size_max=42, color_discrete_map=color_map,
                  category_orders={"state_title": states},
                  range_x=[state_decade.high_f.min() - 2, state_decade.high_f.max() + 2],
@@ -134,9 +135,12 @@ fig = px.scatter(state_decade, x="high_f", y="prcp_in", size="size", color="stat
                  labels={"high_f": "average daily high (°F)", "prcp_in": "precipitation per year (in, rain and melted snow)",
                          "decade_label": "decade", "state_title": "state", "warming_f": "warmer than its first decade (°F)"},
                  hover_data={"warming_f": ":+.2f", "high_f": ":.1f", "prcp_in": ":.1f", "stations": True, "size": False,
-                             "decade_label": False, "state_title": False},
+                             "decade_label": False, "state_title": False, "state": False},
                  title="Every state, decade by decade (bubble size: how much warmer than its first decade)", height=680)
-fig.update_traces(marker={"sizemode": "diameter", "sizeref": state_decade["size"].max() / 46, "sizemin": 3})
+# up to ~90 px across: every 0.1 °F adds ~2 px of width (0.01 °F would be a fifth of a pixel: the hover has the value)
+fig.update_traces(marker={"sizemode": "diameter", "sizeref": state_decade["size"].max() / 90, "sizemin": 6,
+                          "line": {"width": 0.5, "color": "white"}},
+                  textposition="middle center", textfont={"size": 9, "color": "white"})
 fig.update_layout(legend={"font": {"size": 10}, "itemsizing": "constant"})
 fig.show()"""),
 
@@ -174,7 +178,7 @@ fig = px.scatter_map(station_decade, lat="latitude", lon="longitude", color="war
                      zoom=2.9, center={"lat": 39, "lon": -97}, map_style="white-bg", height=640,
                      labels={"warming_f": "°F vs its 1901-1930", "decade_label": "decade"},
                      title="Every station's decade against its own 1901-1930 average")
-fig.update_traces(marker={"size": 7, "opacity": 0.85})
+fig.update_traces(marker={"size": 10, "opacity": 0.85})   # the hover has each station's warming to a hundredth
 # OpenStreetMap's tiles as an explicit layer on today's address (the built-in "open-street-map" style got a 403)
 fig.update_layout(map_layers=[{"below": "traces", "sourcetype": "raster", "sourceattribution": "© OpenStreetMap contributors",
                                "source": ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"]}])
@@ -183,19 +187,23 @@ fig.show()"""),
     new_markdown_cell("""## 4. Six dimensions at once
 The 2020 article's last chart put five dimensions in one animation; this one has six. A state's average daily high,
 its precipitation (rain and melted snow) and its snowfall (the depth of snow that fell, a different measure from the
-water in it) on the three axes; how much warmer it is than its first decade as the bubble, its diameter growing in a
-straight line with every 0.1 °F; its own colour; and the decade as the animation. Drag to turn the cube."""),
+water in it) on the three axes; how much warmer it is than its first decade as the bubble, on the same straight-line
+scale as the bubble chart; its own colour and code; and the decade as the animation. Drag to turn the cube; the hover
+has the warming to a hundredth of a degree."""),
     new_code_cell("""fig = px.scatter_3d(state_decade, x="high_f", y="prcp_in", z="snow_in", size="size", color="state_title",
-                    hover_name="state_title", animation_frame="decade_label", animation_group="state",
+                    hover_name="state_title", text="state", animation_frame="decade_label", animation_group="state",
                     color_discrete_map=color_map, category_orders={"state_title": states},
                     range_x=[state_decade.high_f.min() - 2, state_decade.high_f.max() + 2],
                     range_y=[0, state_decade.prcp_in.max() * 1.1], range_z=[0, state_decade.snow_in.max() * 1.1],
                     labels={"high_f": "high (°F)", "prcp_in": "precipitation (in)", "snow_in": "snowfall (in)",
                             "decade_label": "decade", "state_title": "state", "warming_f": "warmer than first decade (°F)"},
                     hover_data={"warming_f": ":+.2f", "high_f": ":.1f", "prcp_in": ":.1f", "snow_in": ":.0f",
-                                "size": False, "decade_label": False, "state_title": False},
+                                "size": False, "decade_label": False, "state_title": False, "state": False},
                     title="Six dimensions: warmth, precipitation, snowfall, warming (size), state, decade", height=720)
-fig.update_traces(marker={"sizemode": "diameter", "sizeref": state_decade["size"].max() / 24, "sizemin": 4})
+# the same scale as the bubble chart, smaller overall because perspective already shrinks the far bubbles:
+# up to ~50 px, about 1 px per 0.1 °F; the hover has the value to a hundredth of a degree
+fig.update_traces(marker={"sizemode": "diameter", "sizeref": state_decade["size"].max() / 50, "sizemin": 5},
+                  textposition="middle center", textfont={"size": 9})
 fig.update_layout(legend={"font": {"size": 10}, "itemsizing": "constant"})
 fig.show()"""),
     new_markdown_cell("""---
