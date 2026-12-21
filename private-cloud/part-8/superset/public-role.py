@@ -1,15 +1,16 @@
-"""The "Public" role for anonymous visitors of dashboards.pradeepr.cloud: read the Today dashboard, nothing else.
+"""The "Public" role for anonymous visitors of dashboards.pradeepr.cloud: read the public dashboards (Today in weather
+history, Weather by location, US climate since 1895), nothing else.
 
 Sets the role's permissions to exactly this list (anything else on it is removed), so it can be re-run at any time:
   kubectl -n lakehouse exec -i deploy/superset -c superset -- python - < public-role.py
 
-Read-only views a dashboard viewer needs, plus data access to the Today dashboard's datasets only. No SQL Lab, no
+Read-only views a dashboard viewer needs, plus data access to these dashboards' datasets only. No SQL Lab, no
 Explore, no writes except the dashboard's own filter state (where the browser keeps the visitor's State and Station
-choice). Superset's dashboard list is filtered by data access, so the other dashboards stay invisible too.
+choice). Superset's dashboard list is filtered by data access, so the other dashboards (Central Park) stay invisible.
 """
 from superset.app import create_app
 
-DASHBOARD = "today"
+DASHBOARDS = ["today", "weather-by-location", "us-climate"]
 VIEWS = [
     ("can_dashboard", "Superset"),            # the dashboard page
     ("can_read", "Dashboard"),                # /api/v1/dashboard/<slug>, its charts and datasets
@@ -37,12 +38,14 @@ with app.app_context():
         if pv is None:
             raise SystemExit(f"no permission {perm} on {view} in this Superset version")
         pvs.append(pv)
-    dash = db.session.query(Dashboard).filter_by(slug=DASHBOARD).one()
-    datasets = {s.datasource for s in dash.slices}                       # the charts' datasets
-    for f in json.loads(dash.json_metadata or "{}").get("native_filter_configuration", []):
-        for t in f.get("targets", []):                                    # and the filters' (stations)
-            if t.get("datasetId"):
-                datasets.add(db.session.get(SqlaTable, t["datasetId"]))
+    datasets = set()
+    for slug in DASHBOARDS:
+        dash = db.session.query(Dashboard).filter_by(slug=slug).one()
+        datasets |= {s.datasource for s in dash.slices}                   # the charts' datasets
+        for f in json.loads(dash.json_metadata or "{}").get("native_filter_configuration", []):
+            for t in f.get("targets", []):                                # and the filters' (stations)
+                if t.get("datasetId"):
+                    datasets.add(db.session.get(SqlaTable, t["datasetId"]))
     for ds in sorted(datasets, key=lambda d: d.id):
         pv = sm.add_permission_view_menu("datasource_access", ds.perm)
         pvs.append(pv)

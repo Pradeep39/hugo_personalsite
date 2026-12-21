@@ -1,13 +1,13 @@
 # Superset: SQL and dashboards on the lakehouse
 
 Apache Superset 6.1.0 (chart 0.23.1) in namespace `lakehouse`, on Trino. Its metadata lives in a small PostgreSQL that
-DataHub shares later, with Valkey as its cache. Sign-in is GitHub through Dex, like the other consoles, and one
-dashboard is public, read-only, at [dashboards.pradeepr.cloud/today](https://dashboards.pradeepr.cloud/today).
+DataHub shares later, with Valkey as its cache. Sign-in is GitHub through Dex, like the other consoles, and three
+dashboards are public, read-only, at [dashboards.pradeepr.cloud](https://dashboards.pradeepr.cloud).
 
 ```sh
 ./install.sh              # everything, once
 ./install.sh dashboards   # rebuild the three climate dashboards, updated in place
-./install.sh public       # reset the Public role (after changing the Today dashboard's datasets)
+./install.sh public       # reset the Public role (after changing a public dashboard's datasets)
 ```
 
 Every step skips what already exists, so the script is safe to re-run. It prints no credential and writes none to a file.
@@ -22,7 +22,7 @@ Every step skips what already exists, so the script is safe to re-run. It prints
 | 4 | The chart, with a secret key and admin password generated into Secret `superset-app` and handed to helm from the cluster | `install-superset.sh`, `superset-values.yaml` |
 | 5 | The Trino database *Weather Lakehouse* and the Central Park dashboard; then 8 required workers per query on that connection | `bootstrap-dashboard.py`, `set-required-workers.py` |
 | 6 | The climate dashboards on the gold tables: *US climate since 1895*, *Weather by location*, *Today in weather history* | `build-climate-dashboards.py` |
-| 7 | The Public role: anonymous visitors may read the Today dashboard and its four datasets, nothing else | `public-role.py` |
+| 7 | The Public role: anonymous visitors may read the three climate dashboards and their datasets, nothing else | `public-role.py` |
 
 Steps 5 and 7 run as Python inside the Superset pod, step 6 inside the Celery worker pod; the scripts that use the REST
 API get the admin password on stdin.
@@ -35,8 +35,8 @@ API get the admin password on stdin.
 - **Required workers.** Trino holds each of Superset's queries until all 8 workers are up (or 3 minutes pass), and
   that wait is what tells KEDA to start all 8 at once rather than one at a time
   ([`../trino/`](../trino/)).
-- **The public dashboard has two locks**, either enough on its own: the gateway routes only the paths the dashboard
-  needs ([`../gateway/public-dashboards.yaml`](../gateway/public-dashboards.yaml), chart data rate limited), and the
+- **The public dashboards have two locks**, either enough on its own: the gateway routes only the paths the dashboards
+  need ([`../gateway/public-dashboards.yaml`](../gateway/public-dashboards.yaml), chart data rate limited), and the
   Public role can read nothing else. `ALLOW_ADHOC_SUBQUERY` stays off.
 - **The Today dashboard's tables** come from the pipeline ([`../pipeline/`](../pipeline/)):
   `noaa_gold.daily_by_calendar_day`, the daily rows partitioned by month and day, and `noaa_gold.today_weather`,

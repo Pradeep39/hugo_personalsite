@@ -3,7 +3,7 @@
 #
 #   install     (default) everything below, in order; safe to re-run, each step skips what already exists
 #   dashboards  (re)build the three climate dashboards on the gold tables, updated in place
-#   public      (re)set the Public role: anonymous visitors may read the Today in weather history dashboard only
+#   public      (re)set the Public role: anonymous visitors may read the three climate dashboards only
 #
 # Needs kubectl and helm pointed at the cluster, Trino from ../trino/, and Dex in namespace auth with a "superset"
 # client (see README.md). No credential is printed or stored in a file.

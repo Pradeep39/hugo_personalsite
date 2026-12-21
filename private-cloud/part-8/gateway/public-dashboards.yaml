@@ -1,11 +1,12 @@
-# dashboards.pradeepr.cloud: the "Today in weather history" Superset dashboard, public and read-only (2026-12-18).
+# dashboards.pradeepr.cloud: three Superset dashboards, public and read-only: "Today in weather history" (2026-12-18),
+# "Weather by location" and "US climate since 1895" (2026-12-21).
 # Needs the CNAME dashboards.pradeepr.cloud -> pradeepr.cloud and the https-dashboards listener in 20-gateway.yaml.
 #
 # Two locks, either one enough on its own:
-#  1. the gateway: only the paths the dashboard uses reach Superset; everything else (SQL Lab, Explore, the other
+#  1. the gateway: only the paths these dashboards use reach Superset; everything else (SQL Lab, Explore, the other
 #     dashboards, the admin pages, the login page) has no route here and gets a 404 from Envoy;
-#  2. Superset: anonymous visitors are the role "Public" (lakehouse/superset/public-role.py), which can read this
-#     dashboard and its four datasets and nothing else, and ALLOW_ADHOC_SUBQUERY is off.
+#  2. Superset: anonymous visitors are the role "Public" (lakehouse/superset/public-role.py), which can read these
+#     dashboards and their datasets and nothing else, and ALLOW_ADHOC_SUBQUERY is off.
 # The chart-data requests, the only ones that reach Trino, are rate limited. superset.pradeepr.cloud keeps the
 # GitHub sign-in (50-lakehouse-uis.yaml).
 apiVersion: cert-manager.io/v1
@@ -36,6 +37,36 @@ spec:
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: HTTPRouteFilter
+metadata: {name: dashboards-us-climate, namespace: lakehouse}
+spec:
+  directResponse:
+    statusCode: 200
+    contentType: text/html; charset=utf-8
+    body:
+      type: Inline
+      inline: |
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>US climate since 1895</title>
+        <meta http-equiv="refresh" content="0; url=/superset/dashboard/us-climate/?standalone=1">
+        <script>location.replace("/superset/dashboard/us-climate/?standalone=1")</script></head>
+        <body><a href="/superset/dashboard/us-climate/?standalone=1">US climate since 1895</a></body></html>
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata: {name: dashboards-weather-by-location, namespace: lakehouse}
+spec:
+  directResponse:
+    statusCode: 200
+    contentType: text/html; charset=utf-8
+    body:
+      type: Inline
+      inline: |
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Weather by location</title>
+        <meta http-equiv="refresh" content="0; url=/superset/dashboard/weather-by-location/?standalone=1">
+        <script>location.replace("/superset/dashboard/weather-by-location/?standalone=1")</script></head>
+        <body><a href="/superset/dashboard/weather-by-location/?standalone=1">Weather by location</a></body></html>
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
 metadata: {name: dashboards-home, namespace: lakehouse}
 spec:
   directResponse:
@@ -54,6 +85,8 @@ spec:
         </style></head><body><main>
         <h1>Dashboards</h1><p>Public, read-only dashboards from a private cloud of Raspberry Pis.</p>
         <a class="card" href="/today"><b>Today in weather history</b><span>Today's weather at 1,218 US stations against every year on record for today's date.</span></a>
+        <a class="card" href="/weather-by-location" style="margin-top:12px"><b>Weather by location</b><span>Any station's typical year, its highs and lows and its long-term trend.</span></a>
+        <a class="card" href="/us-climate" style="margin-top:12px"><b>US climate since 1895</b><span>Yearly temperature against the 1991-2020 normals, by state and decade.</span></a>
         <footer>Data: NOAA GHCN-Daily (US HCN), Open-Meteo. Built on the lakehouse described at <a href="https://pradeepr.cloud">pradeepr.cloud</a>.</footer>
         </main></body></html>
 ---
@@ -76,22 +109,46 @@ spec:
     filters:
     - type: ExtensionRef
       extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: dashboards-today}
+  - matches:
+    - path: {type: Exact, value: /us-climate}
+    - path: {type: Exact, value: /us-climate/}
+    filters:
+    - type: ExtensionRef
+      extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: dashboards-us-climate}
+  - matches:
+    - path: {type: Exact, value: /weather-by-location}
+    - path: {type: Exact, value: /weather-by-location/}
+    filters:
+    - type: ExtensionRef
+      extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: dashboards-weather-by-location}
   # the page, its assets and the read-only APIs it calls
   - matches:
     - {method: GET, path: {type: PathPrefix, value: /superset/dashboard/today}}
     - {method: GET, path: {type: PathPrefix, value: /superset/dashboard/4}}
+    - {method: GET, path: {type: PathPrefix, value: /superset/dashboard/us-climate}}
+    - {method: GET, path: {type: PathPrefix, value: /superset/dashboard/2/}}
+    - {method: GET, path: {type: PathPrefix, value: /superset/dashboard/weather-by-location}}
+    - {method: GET, path: {type: PathPrefix, value: /superset/dashboard/3/}}
     - {method: GET, path: {type: PathPrefix, value: /static}}
     - {method: GET, path: {type: PathPrefix, value: /language_pack}}
     - {method: GET, path: {type: PathPrefix, value: /api/v1/dashboard/today}}
     - {method: GET, path: {type: PathPrefix, value: /api/v1/dashboard/4}}
+    - {method: GET, path: {type: PathPrefix, value: /api/v1/dashboard/us-climate}}
+    - {method: GET, path: {type: PathPrefix, value: /api/v1/dashboard/2/}}
+    - {method: GET, path: {type: PathPrefix, value: /api/v1/dashboard/weather-by-location}}
+    - {method: GET, path: {type: PathPrefix, value: /api/v1/dashboard/3/}}
     - {method: GET, path: {type: PathPrefix, value: /api/v1/security/csrf_token}}
     - {method: GET, path: {type: PathPrefix, value: /api/v1/me}}
     - {method: GET, path: {type: PathPrefix, value: /api/v1/time_range}}
     - {method: GET, path: {type: PathPrefix, value: /api/v1/available_domains}}
-    - {method: GET, path: {type: PathPrefix, value: /api/v1/chart}}       # chart definitions (Public sees only this dashboard's)
+    - {method: GET, path: {type: PathPrefix, value: /api/v1/chart}}       # chart definitions (Public sees only these dashboards')
     # the visitor's State and Station choice, kept by Superset as the dashboard's filter state
     - {method: POST, path: {type: PathPrefix, value: /api/v1/dashboard/4/filter_state}}
     - {method: PUT, path: {type: PathPrefix, value: /api/v1/dashboard/4/filter_state}}
+    - {method: POST, path: {type: PathPrefix, value: /api/v1/dashboard/3/filter_state}}
+    - {method: PUT, path: {type: PathPrefix, value: /api/v1/dashboard/3/filter_state}}
+    - {method: POST, path: {type: PathPrefix, value: /api/v1/dashboard/2/filter_state}}
+    - {method: PUT, path: {type: PathPrefix, value: /api/v1/dashboard/2/filter_state}}
     backendRefs:
     - {name: superset, port: 8088}
     timeouts:
