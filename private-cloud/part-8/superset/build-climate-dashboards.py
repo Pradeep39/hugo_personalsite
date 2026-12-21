@@ -225,9 +225,13 @@ nat = {
     "big_now": chart("US: 2020s vs 1991-2020 (°F)", "big_number_total", NAT, {
         "metric": m("AVG(tavg_anomaly_f)", "°F"), "adhoc_filters": [CONTIG, f("year >= 2020")],
         "subheader": "mean temperature anomaly, contiguous US, 2020s so far", "y_axis_format": "+.2f"}),
-    "big_30s": chart("US: 1930s vs 1991-2020 (°F)", "big_number_total", NAT, {
-        "metric": m("AVG(tavg_anomaly_f)", "°F"), "adhoc_filters": [CONTIG, f("year BETWEEN 1930 AND 1939")],
-        "subheader": "the Dust Bowl decade, for comparison", "y_axis_format": "+.2f"}),
+    "big_early": chart("US: 1901-1930 vs 1991-2020 (°F)", "big_number_total", NAT, {
+        "metric": m("AVG(tavg_anomaly_f)", "°F"), "adhoc_filters": [CONTIG, f("year BETWEEN 1901 AND 1930")],
+        "subheader": "mean temperature anomaly, contiguous US, 1901-1930", "y_axis_format": "+.2f"}),
+    "big_diff": chart("US: 2020s vs 1901-1930 (°F)", "big_number_total", NAT, {
+        "metric": m("AVG(CASE WHEN year >= 2020 THEN tavg_anomaly_f END)"
+                    " - AVG(CASE WHEN year BETWEEN 1901 AND 1930 THEN tavg_anomaly_f END)", "°F"),
+        "adhoc_filters": [CONTIG], "subheader": "how much warmer the 2020s so far run than 1901-1930", "y_axis_format": "+.2f"}),
     "big_n": chart("US: stations", "big_number_total", NAT, {
         "metric": m("MAX(stations)", "stations"), "adhoc_filters": [CONTIG], "subheader": "HCN stations reporting in a single state-year, at most",
         "y_axis_format": ",d"}),
@@ -439,7 +443,7 @@ def dashboard(title, slug, rows, filters=(), old_slug=None, colors=None, cross_f
 
 
 d1 = dashboard("US climate since 1895", "us-climate", [
-    [(nat["big_now"], 4, 30), (nat["big_30s"], 4, 30), (nat["big_n"], 4, 30)],
+    [(nat["big_diff"], 3, 30), (nat["big_now"], 3, 30), (nat["big_early"], 3, 30), (nat["big_n"], 3, 30)],
     [(nat["trend"], 12, 55)],
     [(nat["map"], 6, 70), (nat["heat"], 6, 70)],
     [(nat["hot"], 12, 45)],
@@ -485,7 +489,7 @@ for name in ["Today: high vs normal by state (°F)", "Today: station", "Today: t
              "Right now: precipitation today (in)", "Right now: source", "On this day: hottest high (°F)",
              "On this day: coldest low (°F)", "On this day: wettest (in)", "On this day: snowiest (in)",
              "On this day: the 10 hottest years", "On this day: the 10 coldest years", "On this day: the 10 wettest years",
-             "On this day: high and low, year by year (°F)"]:
+             "On this day: high and low, year by year (°F)", "US: 1930s vs 1991-2020 (°F)"]:
     cid = find("chart", "slice_name", name)
     if cid:
         ok(S.delete(f"{B}/chart/{cid}"))
