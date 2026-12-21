@@ -546,7 +546,7 @@ singleuser:
     # manimcommunity/manim:v0.19.1 (Manim + LaTeX + ffmpeg + JupyterLab) + the SQL editor (%%trino, %%sparksql) +
     # jupyterhub 5.5.4, built by github.com/Pradeep39/jupyter-images (manim-notebook/); pin a pushed <date>-<commit> tag
     name: ghcr.io/pradeep39/manim-notebook
-    tag: 2026-12-21-7deb3db
+    tag: 2026-12-21-e24697c
     pullPolicy: IfNotPresent
   uid: 1000                          # manimuser
   fsGid: 100
@@ -643,7 +643,7 @@ singleuser:
             16g: {display_name: "16 GB (on the GPU node)"}
       description: "PyTorch + CUDA and Manim on the GPU node. One at a time: waits in the GPU queue while it's in use."
       kubespawner_override:
-        image: ghcr.io/pradeep39/pytorch-manim:2026-12-21-7deb3db
+        image: ghcr.io/pradeep39/pytorch-manim:2026-12-21-e24697c
         cpu_guarantee: 16
         cpu_limit: 28
         mem_guarantee: 48G
