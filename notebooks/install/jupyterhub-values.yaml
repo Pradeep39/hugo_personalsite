@@ -555,8 +555,10 @@ singleuser:
     - -c
     - |
       set -e
-      # 1. seed the blog notebooks from GitHub (Pradeep39/hugo_personalsite, folder notebooks/: the source of truth).
-      #    Adds missing notebooks only, never overwrites the user's edits; if GitHub is unreachable the server still starts.
+      # 1. refresh the blog notebooks from GitHub (Pradeep39/hugo_personalsite, folder notebooks/: the source of truth).
+      #    They are reference notebooks: every start replaces each one with the published version (to change one, copy
+      #    it outside ~/blog-notebooks first). Each download lands in a temporary file and replaces the notebook only
+      #    when complete; if GitHub is unreachable the server still starts with the existing copies.
       python3 - <<'PY' || echo "blog notebooks: GitHub unreachable, keeping the existing copies"
       import json, os, urllib.request
       API = "https://api.github.com/repos/Pradeep39/hugo_personalsite/contents/notebooks?ref=main"
@@ -566,9 +568,12 @@ singleuser:
       for item in json.load(urllib.request.urlopen(req, timeout=20)):
           if item["type"] == "file" and item["name"].endswith(".ipynb"):
               path = os.path.join(dest, item["name"])
-              if not os.path.exists(path):
-                  urllib.request.urlretrieve(item["download_url"], path)
-                  print("blog notebooks: added", item["name"])
+              try:
+                  urllib.request.urlretrieve(item["download_url"], path + ".download")
+                  os.replace(path + ".download", path)
+                  print("blog notebooks: refreshed", item["name"])
+              except Exception as e:
+                  print("blog notebooks: kept the existing", item["name"], "-", e)
       PY
       # 2. the Manim image has JupyterLab but not JupyterHub: install it once into ~/.local (on the PVC)
       python3 -c "import jupyterhub" 2>/dev/null || pip install --user --no-cache-dir --quiet --no-warn-script-location jupyterhub==5.5.4
