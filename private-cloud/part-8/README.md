@@ -85,19 +85,13 @@ the catalog file, and how KEDA scales the workers (all 8 by day for the public d
 ## 5. Superset
 
 ```sh
-kubectl -n lakehouse create secret generic lakehouse-postgres --from-literal=postgres="$(openssl rand -hex 16)"
-kubectl apply -f superset/postgres.yaml -f superset/valkey.yaml
-superset/create-db.sh superset
-helm repo add superset https://apache.github.io/superset
-superset/install-superset.sh                      # generates the secret key and admin password into a Secret
-# then, inside the Superset pod: the Trino database, the dataset, three charts and the dashboard
-# and the climate dashboards on the gold tables (US climate since 1895, Weather by location, On this day):
-{ printf 'PW = "%s"\n' "$(kubectl -n lakehouse get secret superset-app -o jsonpath='{.data.admin-password}' | base64 -d)"; \
-  cat superset/build-climate-dashboards.py; } | kubectl -n lakehouse exec -i deploy/superset -c superset -- python -
+superset/install.sh
 ```
 
-Sign-in goes through Dex (client `superset`, Secret `lakehouse/superset-oidc`); the image needs `authlib` for that.
-The REST API keeps password login for `admin`, which DataHub's Superset ingestion uses.
+One script installs the PostgreSQL and Valkey that Superset needs, its Dex sign-in, and Superset itself, then builds the
+Trino connection and the dashboards through Superset's REST API and opens *Today in weather history* to the public,
+read-only. See [`superset/README.md`](superset/README.md) for each step, the Dex client entry and the two locks on the
+public dashboard.
 
 ## 6. DataHub
 
