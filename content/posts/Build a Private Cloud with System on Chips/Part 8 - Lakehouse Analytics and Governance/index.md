@@ -33,39 +33,15 @@ It also finishes retracing the 2018 series that Part 7 started with: its [third 
 
 ### Step 1: Trino on the same catalog, scaled to zero
 
-Trino 484 reads the catalog Part 7's pipeline writes, with one catalog file ([`trino/`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/trino)):
+Trino 484 reads the catalog Part 7's pipeline writes, through one catalog file on RustFS's Iceberg REST catalog. One script installs it with KEDA and Kueue's queues for it, creates the gold view and checks Part 3's answers; [`trino/`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/trino) has the script and a README with each step, the catalog file and the scaling triggers:
 
 ```
-connector.name=iceberg
-iceberg.catalog.type=rest
-iceberg.rest-catalog.uri=http://rustfs-svc.rustfs.svc:9000/iceberg
-iceberg.rest-catalog.warehouse=lakehouse
-iceberg.rest-catalog.security=SIGV4
-iceberg.rest-catalog.signing-name=s3
-iceberg.rest-catalog.view-endpoints-enabled=true
+$ trino/install.sh
 ```
 
-At night only the coordinator, with a 1.5 GiB heap, stays up; the workers come and go with the queries. That is the job of [KEDA](https://keda.sh) (Kubernetes Event-driven Autoscaling, a CNCF graduated project). Kubernetes' own Horizontal Pod Autoscaler scales on CPU and memory and never below one replica; KEDA's scalers read demand from outside the pods (a queue's length, a Kafka consumer's lag, a Prometheus query, any HTTP endpoint that returns a number), and it scales to zero and back. Here a `ScaledObject` points its metrics-api scaler at Trino's own `/metrics` ([`keda/`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/keda)):
+At night only the coordinator, with a 2 GiB heap, stays up; the workers come and go with the queries. That is the job of [KEDA](https://keda.sh) (Kubernetes Event-driven Autoscaling, a CNCF graduated project). Kubernetes' own Horizontal Pod Autoscaler scales on CPU and memory and never below one replica; KEDA's scalers read demand from outside the pods (a queue's length, a Kafka consumer's lag, a Prometheus query, any HTTP endpoint that returns a number), and it scales to zero and back. Here a `ScaledObject` points its metrics-api scaler at Trino's own `/metrics`: a query waiting for a worker, then one worker per two running queries and one per queued query, up to eight.
 
-```
-minReplicaCount: 0
-maxReplicaCount: 8                  # Superset asks for eight workers per query
-cooldownPeriod: 300                 # back to zero five minutes after the last query
-triggers:
-- type: cron                        # the public dashboard: all eight workers from 7 am to 11 pm Central
-  metadata: {timezone: America/Chicago, start: "0 7 * * *", end: "0 23 * * *", desiredReplicas: "8"}
-- type: metrics-api                 # a query waiting for a worker raises RequiredWorkers
-  metadata: {url: "http://trino.lakehouse.svc:8080/metrics", format: prometheus,
-             valueLocation: trino_execution_name_ClusterSizeMonitor_RequiredWorkers, targetValue: "1"}
-- type: metrics-api                 # then one worker per two running queries
-  metadata: {url: "http://trino.lakehouse.svc:8080/metrics", format: prometheus,
-             valueLocation: trino_execution_name_QueryManager_RunningQueries, targetValue: "2"}
-- type: metrics-api                 # and one per queued query
-  metadata: {url: "http://trino.lakehouse.svc:8080/metrics", format: prometheus,
-             valueLocation: trino_execution_name_QueryManager_QueuedQueries, targetValue: "1"}
-```
-
-KEDA follows whichever trigger asks for the most workers. A query that finds none waits a few seconds for the first to start; in the daytime the schedule keeps all eight up, so visitors to the public dashboard in Step 3 never wait.
+KEDA follows whichever trigger asks for the most workers. A query that finds none waits a few seconds for the first to start; in the daytime a schedule keeps all eight up, so visitors to the public dashboard in Step 3 never wait.
 
 ### Step 2: Part 3's five questions, answered by Trino
 
@@ -90,25 +66,23 @@ Eight years and a whole new stack later, the answers match to the hundredth, eve
 
 ### Step 3: Superset instead of Tableau
 
-[Superset](https://superset.pradeepr.cloud) gives the SQL editor and the dashboards, on Trino, with its own metadata in a small PostgreSQL. It signs in with the same GitHub identity through Dex. One script builds the datasets, charts and dashboards through Superset's REST API, so they can be rebuilt at any time ([`superset/`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/superset)):
+[Superset](https://superset.pradeepr.cloud) gives the SQL editor and the dashboards, on Trino. It signs in with the same GitHub identity through Dex. One script installs it with a small PostgreSQL for its metadata, then builds the datasets, charts and dashboards through Superset's REST API, so they can be rebuilt at any time; [`superset/`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/superset) has the script and a README with each step:
+
+```
+$ superset/install.sh
+```
+
+The three dashboards:
 
 * **Weather by location** brings back the 2018 Tableau workbook for any station: pick a state and a station, and see its typical year (monthly temperatures with snowfall, highs and lows, rainfall across the years) above its long-term trend.
-* **US climate since 1895** uses the 1991–2020 normals in the gold tables, which is what the 2018 answers lacked. The coldest month on record, February 1934, fell in the warmest decade of the 20th century in this data: averaged over the contiguous US, the 1930s ran 0.26 °F above the normal, while the 2020s so far run 1.12 °F above it, shown year by year, on a map of the states, and by state and decade.
-* **Today in weather history**, public at [dashboards.pradeepr.cloud/today](https://dashboards.pradeepr.cloud/today), puts today's live weather next to every past year of today's date. It opens on a map of all 1,218 stations, coloured by how today's high compares with the 1991-2020 normal for the date; hover over one for its reading, click it and the rest of the page is about that station: the share of past years today's high beats, the last year the date was as warm, the date's records, and the date year by year and decade by decade. A record watch lists the stations closest to a record high or low today.
+* **US climate since 1895** uses the 1991–2020 normals in the gold tables, which is what the 2018 answers lacked. The coldest month on record, February 1934, fell in the warmest decade of the 20th century in this data, the 1930s, 0.26 °F above the normal. Averaged over the contiguous US, the 2020s so far run 2.21 °F warmer than 1901–1930: 1.30 °F above the 1991–2020 normal, where 1901–1930 ran 0.91 °F below it. The dashboard shows it year by year, on a map of the states, and by state and decade.
+* **Today in weather history**, public at [dashboards.pradeepr.cloud/today](https://dashboards.pradeepr.cloud/today), puts today's live weather next to every past year of today's date. A map of all 1,218 stations shows how today's high compares with the 1991-2020 normal; click one and the rest of the page is about that station: the share of past years today's high beats, the last year the date was as warm, its records, and the date year by year and decade by decade. A record watch lists the stations closest to a record today.
 
 ![Demo: the public Today in weather history dashboard, from the map to a station's records, year by year and decade by decade](/images/content/superset_today_in_weather_history.gif)
 
-Today in weather history needed one more table. Its question cuts across the years, one date in every year, and silver is partitioned by decade: that suits the pipeline (the daily run replaces only the current decade), but one date then reads all 48 million rows, about 22 seconds per chart. Iceberg gives a table one partition layout, so the pipeline writes a second gold table, the same daily rows with each station's name and state, partitioned by month and day:
+Today in weather history needed one more table. Its question cuts across the years, one date in every year, and silver is partitioned by decade: that suits the pipeline (the daily run replaces only the current decade), but one date then reads all 48 million rows, about 22 seconds per chart. Iceberg gives a table one partition layout, so the pipeline writes a second gold table, `noaa_gold.daily_by_calendar_day`: the same daily rows with each station's name and state, partitioned by month and day. A date now reads one partition of about 130,000 rows, in 2 seconds, for a few hundred megabytes rewritten on every run. Sorting silver's files by month and day inside each decade would avoid the copy at a somewhat higher query time; a gold table shaped for one way of asking is simpler.
 
-```
-CREATE TABLE lake.noaa_gold.daily_by_calendar_day (station_id STRING, name STRING, state STRING, obs_date DATE,
-  year INT, month INT, day INT, tmax_f DOUBLE, tmin_f DOUBLE, tavg_f DOUBLE, prcp_in DOUBLE, snow_in DOUBLE)
-USING iceberg PARTITIONED BY (month, day)
-```
-
-A date now reads one partition of about 130,000 rows, in 2 seconds, for a few hundred megabytes rewritten on every run. Sorting silver's files by month and day inside each decade would avoid the copy at a somewhat higher query time; a gold table shaped for one way of asking is simpler.
-
-Today's weather comes from the warehouse first. NOAA publishes a day or two late, so for every station that has no value for today yet, a job every four hours asks [Open-Meteo](https://open-meteo.com), a free public weather API, and writes the answer, with its source and time, into `noaa_gold.today_weather`.
+Today's weather comes from the warehouse first. NOAA publishes a day or two late, so for stations with no value for today yet, a job every four hours asks [Open-Meteo](https://open-meteo.com), a free public weather API, and writes the answer, with its source and time, into `noaa_gold.today_weather`.
 
 ### Step 4: Trino and Spark share the private cloud through Kueue
 
