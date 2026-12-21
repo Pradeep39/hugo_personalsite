@@ -18,7 +18,7 @@ Every step is `helm upgrade --install` or `kubectl apply`, so the script is safe
 | 1 | Kueue: cohort `lakehouse`, ClusterQueue `trino` (priority `interactive`, 4 CPU and 20 GiB on the 4090 node) and `lakehouse` (the Spark pipeline, `batch`), LocalQueue `trino` | `../kueue/kueue-cohort.yaml` |
 | 2 | KEDA 2.21.2 in namespace `keda` | `../keda/keda-values.yaml` |
 | 3 | KEDA's user name for Trino's `/metrics` | `keda-trigger-auth.yaml` |
-| 4 | Trino: one catalog, the coordinator, 0 to 8 workers by KEDA | `trino-values.yaml` |
+| 4 | Trino: one catalog, the coordinator, 0 to 10 workers by KEDA | `trino-values.yaml` |
 | 5 | The gold view, then Part 3's five questions as a check | `10-view-central-park.sql`, `20-extremes.sql` |
 
 ## The catalog
@@ -45,7 +45,7 @@ takes the highest worker count any of its triggers asks for:
 
 | Trigger | Workers |
 |---|---|
-| `cron`, 7 am to 11 pm Central | 8, for the public dashboard (Superset asks Trino for 8 workers per query) |
+| `cron`, 7 am to 11 pm Central | 10, for the public dashboards (Superset asks Trino for 8 workers per query; Kueue's `trino` queue fits 8, and workers 9 and 10 borrow the lakehouse queue's idle quota) |
 | `metrics-api`: `ClusterSizeMonitor_RequiredWorkers` | 1 as soon as a query waits for a worker |
 | `metrics-api`: `QueryManager_RunningQueries` | 1 per 2 running queries |
 | `metrics-api`: `QueryManager_QueuedQueries` | 1 per queued query |
