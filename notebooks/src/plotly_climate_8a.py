@@ -24,7 +24,7 @@ JupyterHub starts one for you with your notebook server and sets `SPARK_REMOTE` 
 Python client, and the executors it asks for run in the cluster at interactive priority, taking CPU from batch
 pipelines by partial preemption if they must.
 
-Every chart plays: press ▶ under it, or drag the slider. *Anomaly* is the difference from the 1991-2020 normal."""),
+Every chart plays: press ▶ under it, or drag the slider. The racing bars and the map measure warming against the early 1900s (1901-1930)."""),
     new_markdown_cell("## Setup\nPlotly for the charts and the Spark Connect client (pure Python, no Java). `q()` runs Spark SQL on the lakehouse and returns a pandas DataFrame."),
     new_code_cell("""%pip install -q "plotly>=6" "pyspark-client>=4.1,<4.2" pandas pyarrow"""),
     new_code_cell("""import pandas as pd
@@ -68,15 +68,18 @@ REGION = {  # US Census regions, for the bubbles' colours
     **dict.fromkeys("AZ CO ID MT NV NM UT WY AK CA HI OR WA".split(), "West"),
 }"""),
 
-    new_markdown_cell("""## 1. Racing bar chart: the warmest states
-The ten states furthest above their 1991-2020 normal, year by year from 1904, using each state's 10-year average so the
-race follows the trend rather than single hot or cold years (`noaa_gold.state_annual`, contiguous US). Each bar keeps
-its state's colour as it climbs or falls."""),
+    new_markdown_cell("""## 1. Racing bar chart: the states that warmed most
+The ten states furthest above their own early 1900s, year by year from 1904: each state's 10-year average temperature
+against its 1901-1930 average (the same baseline as the map below), so the race follows the trend rather than single
+hot or cold years (`noaa_gold.state_annual`, contiguous US). Each bar keeps its state's colour as it climbs or falls."""),
     new_code_cell("""race = q(\"\"\"
-    SELECT state, state_name, year,
-           avg(tavg_anomaly_f) OVER (PARTITION BY state ORDER BY year ROWS BETWEEN 9 PRECEDING AND CURRENT ROW) AS anom10
-    FROM state_annual
-    WHERE state NOT IN ('AK', 'HI') AND year BETWEEN 1895 AND 2025\"\"\")
+    WITH base AS (    -- each state's 1901-1930 average (its anomalies share one 1991-2020 normal, so this is a shift)
+      SELECT state, avg(tavg_anomaly_f) AS base_f FROM state_annual WHERE year BETWEEN 1901 AND 1930 GROUP BY state)
+    SELECT a.state, a.state_name, a.year,
+           avg(a.tavg_anomaly_f - b.base_f) OVER (PARTITION BY a.state ORDER BY a.year
+                                                  ROWS BETWEEN 9 PRECEDING AND CURRENT ROW) AS anom10
+    FROM state_annual a JOIN base b ON b.state = a.state
+    WHERE a.state NOT IN ('AK', 'HI') AND a.year BETWEEN 1895 AND 2025\"\"\")
 race = race[race.year >= 1904].dropna()
 race["rank"] = race.groupby("year")["anom10"].rank(ascending=False, method="first")
 top = race[race["rank"] <= 10].sort_values(["year", "rank"])
@@ -94,12 +97,12 @@ def bars(df):
 years = sorted(top.year.unique())
 fig = go.Figure(data=[bars(top[top.year == years[0]])],
                 frames=[go.Frame(data=[bars(top[top.year == y])], name=str(y),
-                                 layout=go.Layout(title_text=f"The 10 warmest states, 10-year average to {y}"))
+                                 layout=go.Layout(title_text=f"The 10 states furthest above their 1901-1930 average, 10 years to {y}"))
                         for y in years])
 lo, hi = top.anom10.min(), top.anom10.max()
 fig.update_layout(
-    title=f"The 10 warmest states, 10-year average to {years[0]}", height=600, margin={"b": 150, "r": 40},
-    xaxis=dict(title="°F above or below the 1991-2020 normal", range=[min(lo, 0) - 1.6, hi + 1.6]),
+    title=f"The 10 states furthest above their 1901-1930 average, 10 years to {years[0]}", height=600, margin={"b": 150, "r": 40},
+    xaxis=dict(title="°F above or below the state's 1901-1930 average", range=[min(lo, 0) - 1.6, hi + 1.6]),
     yaxis=dict(autorange="reversed", showticklabels=False, title=""),
     updatemenus=[dict(type="buttons", direction="left", x=0, y=-0.38, xanchor="left", yanchor="top", buttons=[
         dict(label="▶ Play", method="animate", args=[None, {"frame": {"duration": 220, "redraw": True},
