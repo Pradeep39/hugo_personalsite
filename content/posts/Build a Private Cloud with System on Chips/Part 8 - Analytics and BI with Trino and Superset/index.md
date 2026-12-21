@@ -1,5 +1,5 @@
 ---
-title: "Part 8 - Analytics, BI and Governance with Trino, Superset and DataHub"
+title: "Part 8 - Analytics, BI and Governance with Trino, Superset Notebooks and DataHub"
 date: 2026-12-16
 description: Build a personal private cloud with palm sized system on chips (SoCs)
 draft: false
