@@ -75,19 +75,12 @@ Spark ignores files whose names start with `_`, hence `latest.txt` rather than `
 ## 4. Trino
 
 ```sh
-helm repo add trino https://trinodb.github.io/charts
-helm install keda kedacore/keda --version 2.21.2 -n keda --create-namespace -f keda/keda-values.yaml
-kubectl apply -f trino/keda-trigger-auth.yaml
-helm install trino trino/trino --version 1.45.0 -n lakehouse -f trino/trino-values.yaml
-kubectl -n lakehouse exec -i deploy/trino-coordinator -- trino < trino/10-view-central-park.sql
-kubectl -n lakehouse exec -i deploy/trino-coordinator -- trino --output-format TSV < trino/20-extremes.sql
+trino/install.sh
 ```
 
-Only the coordinator (1 GiB heap) stays up. A query that finds no worker waits for one, which raises Trino's
-`ClusterSizeMonitor_RequiredWorkers` gauge; KEDA reads it from `/metrics` (with `X-Trino-User`, sent through the
-metrics-api scaler's `apiKey` header mode) and starts a worker. Running and queued queries keep 1 worker per 2 queries,
-up to 4, and five minutes after the last query the workers go back to zero. Trino and Superset prefer the GPU node
-(amd64, 64 GiB) and fall back to the Pis; Superset's Celery worker needs `--concurrency=2` there, or it starts 32.
+One script installs Kueue's queues for Trino, KEDA, and Trino itself (one catalog, `lake`, on RustFS's Iceberg REST
+catalog), creates the gold view and checks Part 3's five answers. See [`trino/README.md`](trino/README.md) for each step,
+the catalog file, and how KEDA scales the workers (all 8 by day for the public dashboard, from zero at night).
 
 ## 5. Superset
 
