@@ -4,7 +4,8 @@
 > their own, started and stopped with their notebook server (`blog-animations/jupyterhub/spark_connect_users.py`,
 > hub pre-spawn and post-stop hooks, `SPARK_REMOTE` set in the notebook). `spark-connect.yaml` stays as the record of
 > the prototype; the ConfigMap `spark-connect` (`connect_server.py`) is still used by every per-user server, so keep it.
-> The Service `spark-connect` remains and selects nothing. (The LocalQueue `spark` it used is the pipelines' own.)
+> The Service `spark-connect` was deleted too (2026-12-20): with nothing behind it, a stale notebook still pointing at
+> `sc://spark-connect.lakehouse.svc:15002` hung instead of failing. (The LocalQueue `spark` it used is the pipelines' own.)
 >
 > Found while retiring it: with the shared driver (2867Mi), two per-user drivers (2432Mi each) and a scale-up slice of
 > driver + 4 executors (11392Mi), the pi-workers flavor's 16Gi memory quota came up about 300Mi short. The slice
