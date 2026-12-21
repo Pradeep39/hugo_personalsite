@@ -50,6 +50,19 @@ def q(sql):
     return spark.sql(sql).toPandas()
 
 
+def frame_badge(fig, size=46):
+    \"\"\"The frame's year or decade in big type at the top right, in its own row between the title and the plot (a taller
+    top margin), so it never covers the data, the legend or the colour bar; every frame updates it, slider included.\"\"\"
+    def badge(text):
+        return dict(text=f"<b>{text}</b>", x=1, y=1, xref="paper", yref="paper", xanchor="right", yanchor="bottom",
+                    yshift=6, showarrow=False, font={"size": size, "color": "rgba(70, 70, 70, 0.6)"})
+    fig.update_layout(annotations=[badge(fig.frames[0].name)], margin={"t": 70 + size + 20},
+                      title={"y": 0.985, "yanchor": "top"})
+    for frame in fig.frames:
+        frame.layout.annotations = [badge(frame.name)]
+    return fig
+
+
 def bubble_sizes(fig, sizeref, sizemin):
     \"\"\"Diameter-mode bubble sizing on the figure and on every animation frame (Plotly Express writes its own marker
     sizing into each frame, which would replace a figure-level setting as soon as the animation moves).\"\"\"
@@ -96,12 +109,10 @@ def bars(df):
 
 years = sorted(top.year.unique())
 fig = go.Figure(data=[bars(top[top.year == years[0]])],
-                frames=[go.Frame(data=[bars(top[top.year == y])], name=str(y),
-                                 layout=go.Layout(title_text=f"The 10 states furthest above their 1901-1930 average, 10 years to {y}"))
-                        for y in years])
+                frames=[go.Frame(data=[bars(top[top.year == y])], name=str(y)) for y in years])
 lo, hi = top.anom10.min(), top.anom10.max()
 fig.update_layout(
-    title=f"The 10 states furthest above their 1901-1930 average, 10 years to {years[0]}", height=600, margin={"b": 150, "r": 40},
+    title="The 10 states furthest above their 1901-1930 average (10-year average)", height=600, margin={"b": 150, "r": 40},
     xaxis=dict(title="°F above or below the state's 1901-1930 average", range=[min(lo, 0) - 1.6, hi + 1.6]),
     yaxis=dict(autorange="reversed", showticklabels=False, title=""),
     updatemenus=[dict(type="buttons", direction="left", x=0, y=-0.38, xanchor="left", yanchor="top", buttons=[
@@ -111,6 +122,7 @@ fig.update_layout(
     sliders=[dict(active=0, y=-0.12, yanchor="top", currentvalue={"prefix": "Year "}, steps=[
         dict(label=str(y), method="animate", args=[[str(y)], {"frame": {"duration": 0, "redraw": True}, "mode": "immediate"}])
         for y in years])])
+frame_badge(fig)
 fig.show()"""),
 
     new_markdown_cell("""## 2. Animated bubble chart: every state, decade by decade
@@ -160,6 +172,7 @@ bubble_sizes(fig, state_decade["size"].max() / 90, 6)
 fig.update_traces(marker={"line": {"width": 0.5, "color": "white"}}, textposition="middle center",
                   textfont={"size": 9, "color": "white"})
 fig.update_layout(legend={"font": {"size": 10}, "itemsizing": "constant"})
+frame_badge(fig)
 fig.show()"""),
 
     new_markdown_cell("""## 3. Animated map: 945 stations against their own early 1900s
@@ -200,6 +213,7 @@ fig.update_traces(marker={"size": 10, "opacity": 0.85})   # the hover has each s
 # OpenStreetMap's tiles as an explicit layer on today's address (the built-in "open-street-map" style got a 403)
 fig.update_layout(map_layers=[{"below": "traces", "sourcetype": "raster", "sourceattribution": "© OpenStreetMap contributors",
                                "source": ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"]}])
+frame_badge(fig)
 fig.show()"""),
 
     new_markdown_cell("""## 4. Six dimensions at once
@@ -223,6 +237,7 @@ has the warming to a hundredth of a degree."""),
 bubble_sizes(fig, state_decade["size"].max() / 50, 5)
 fig.update_traces(textposition="middle center", textfont={"size": 9})
 fig.update_layout(legend={"font": {"size": 10}, "itemsizing": "constant"})
+frame_badge(fig)
 fig.show()"""),
     new_markdown_cell("""---
 Data: NOAA GHCN-Daily, US Historical Climatology Network, refined into bronze, silver and gold Iceberg tables on RustFS
