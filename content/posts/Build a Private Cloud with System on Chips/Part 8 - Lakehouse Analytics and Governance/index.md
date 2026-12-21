@@ -72,6 +72,8 @@ Eight years and a whole new stack later, the answers match to the hundredth, eve
 $ superset/install.sh
 ```
 
+![Demo: Superset after the GitHub sign-in, from the Central Park dashboard to Today in weather history, US climate since 1895 and a query in SQL Lab](/mysite/public/files/private-cloud/Superset-Part8-395frames.gif)
+
 The three dashboards:
 
 * **Weather by location** brings back the 2018 Tableau workbook for any station: pick a state and a station, and see its typical year (monthly temperatures with snowfall, highs and lows, rainfall across the years) above its long-term trend.
@@ -148,7 +150,7 @@ With notebooks on the weather lakehouse, I retraced one of my best blog series, 
 
 You can explore all the notebook visualizations at [nbviewer.pradeepr.cloud](https://nbviewer.pradeepr.cloud), where I host read-only versions of my notebooks.
 
-<!-- TODO: animated screenshot of the notebook visualizations -->
+![Demo: a notebook on the weather lakehouse, from the Lakehouse sidebar and SQL queries on Trino to the animated climate charts: the racing bars, the decade-by-decade bubbles, the station map and six dimensions at once](/mysite/public/files/private-cloud/Notebooks-Part8-394frames.gif)
 
 
 ### Step 6: DataHub for lineage and governance
@@ -161,10 +163,10 @@ $ ADMIN_LOGIN=<your GitHub login> datahub/install.sh
 
 Three ingestion recipes read the Iceberg tables from RustFS's catalog, Trino's tables and views, and Superset's dashboards and charts. The Spark pipeline reports its own lineage while it runs, through DataHub's Spark listener, and one setting is easy to miss. By default the listener merges a whole Spark application into one job, and since the pipeline reads back the tables it writes, every table appeared upstream of itself. With `spark.datahub.coalesce_jobs: "false"` there is one job per write, and DataHub follows a dashboard back through the layers to the raw files:
 
-<!-- TODO: animated GIF of the lineage DataHub tracked -->
+![Demo: DataHub after the GitHub sign-in, following the lineage from the raw NOAA files through bronze and silver to the gold tables, then the data product and the domain](/mysite/public/files/private-cloud/DataHub-Part8-372frames.gif)
 
 The weather data sits in the domain *Reference Data › Climate and Weather*, every table carries its layer as a tag (`raw`, `bronze`, `silver`, `gold`), and the gold tables with the Central Park view form one data product, *NOAA GHCN-Daily (US HCN)*: the thing to hand to someone who wants the data without the pipeline behind it.
 
 Both sites sit behind the same GitHub sign-in at Envoy Gateway as the other consoles ([`gateway/`](https://github.com/Pradeep39/hugo_personalsite/tree/main/private-cloud/part-8/gateway)). The one exception is the public dashboard: [dashboards.pradeepr.cloud](https://dashboards.pradeepr.cloud) has no sign-in, and two locks keep it read-only. Envoy routes only the paths the dashboard uses, so SQL Lab, Explore and the other dashboards don't exist there, and the chart-data requests, the only ones that reach Trino, are rate limited. Inside Superset, anonymous visitors get a Public role that can read this one dashboard and its datasets and nothing else ([`superset/public-role.py`](https://github.com/Pradeep39/hugo_personalsite/blob/main/private-cloud/part-8/superset/public-role.py)).
 
-<!-- TODO: Superset dashboard, DataHub lineage and Kueue/KEDA scaling screenshots -->
+<!-- TODO: Kueue/KEDA scaling screenshots -->
