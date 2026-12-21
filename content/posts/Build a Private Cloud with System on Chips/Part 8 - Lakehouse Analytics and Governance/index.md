@@ -1,5 +1,5 @@
 ---
-title: "Part 8 - Lakehouse Analytics and Governance with Trino, Superset, Notebooks and DataHub"
+title: "Part 8 - Enable Lakehouse Analytics and Governance with Trino, Superset, Notebooks and DataHub"
 date: 2026-12-16
 description: Build a personal private cloud with palm sized system on chips (SoCs)
 draft: false
@@ -95,6 +95,8 @@ Eight years and a whole new stack later, the answers match to the hundredth, eve
 * **Weather by location** brings back the 2018 Tableau workbook for any station: pick a state and a station, and see its typical year (monthly temperatures with snowfall, highs and lows, rainfall across the years) above its long-term trend.
 * **US climate since 1895** uses the 1991–2020 normals in the gold tables, which is what the 2018 answers lacked. The coldest month on record, February 1934, fell in the warmest decade of the 20th century in this data: averaged over the contiguous US, the 1930s ran 0.26 °F above the normal, while the 2020s so far run 1.12 °F above it, shown year by year, on a map of the states, and by state and decade.
 * **Today in weather history**, public at [dashboards.pradeepr.cloud/today](https://dashboards.pradeepr.cloud/today), puts today's live weather next to every past year of today's date. It opens on a map of all 1,218 stations, coloured by how today's high compares with the 1991-2020 normal for the date; hover over one for its reading, click it and the rest of the page is about that station: the share of past years today's high beats, the last year the date was as warm, the date's records, and the date year by year and decade by decade. A record watch lists the stations closest to a record high or low today.
+
+![Demo: the public Today in weather history dashboard, from the map to a station's records, year by year and decade by decade](/images/content/superset_today_in_weather_history.gif)
 
 Today in weather history needed one more table. Its question cuts across the years, one date in every year, and silver is partitioned by decade: that suits the pipeline (the daily run replaces only the current decade), but one date then reads all 48 million rows, about 22 seconds per chart. Iceberg gives a table one partition layout, so the pipeline writes a second gold table, the same daily rows with each station's name and state, partitioned by month and day:
 
