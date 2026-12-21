@@ -63,6 +63,27 @@ govern() {
   done
   add_tag gold $GOLD
 
+  # Iceberg views: the Iceberg source ingests tables only, so a view's Iceberg entity is a stub created by the Trino
+  # source's lineage to connectors: no container, no subtype, and a plain-text browse path that shows up as a second
+  # folder of the same namespace in DataHub's Navigate panel. Put each view in its namespace's container.
+  echo "-- Iceberg views: into their namespace's container"
+  ingest() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" -H 'content-type: application/json' \
+    -X POST "$GMS/aspects?action=ingestProposal" -d "$1"; }
+  for view in noaa_gold.central_park_daily; do
+    ns=${view%%.*}
+    c=$(search "$ns" '["CONTAINER"]' | while read -r u; do
+          GQ "$(jq -nc --arg u "$u" '{query:"query($u:String!){ container(urn:$u){ urn platform{name} properties{name} } }", variables:{u:$u}}')" |
+            jq -r --arg ns "$ns" '.data.container | select(.platform.name == "iceberg" and .properties.name == $ns) | .urn'
+        done | head -1)
+    [ -n "$c" ] || { echo "no iceberg container for $ns"; continue; }
+    u="urn:li:dataset:(urn:li:dataPlatform:iceberg,$view,PROD)"
+    mcp() { jq -nc --arg u "$u" --arg a "$1" --arg v "$2" \
+      '{proposal:{entityType:"dataset", entityUrn:$u, changeType:"UPSERT", aspectName:$a, aspect:{contentType:"application/json", value:$v}}}'; }
+    printf '%s container %s, ' "$view" "$(ingest "$(mcp container "$(jq -nc --arg c "$c" '{container:$c}')")")"
+    printf 'subType %s, ' "$(ingest "$(mcp subTypes '{"typeNames":["View"]}')")"
+    printf 'browse path %s\n' "$(ingest "$(mcp browsePathsV2 "$(jq -nc --arg c "$c" '{path:[{id:$c, urn:$c}]}')")")"
+  done
+
   echo "-- data product: the gold tables"
   G 'mutation { createDataProduct(input: {domainUrn: "urn:li:domain:climate-and-weather", id: "noaa-ghcn-daily-us-hcn", properties: {name: "NOAA GHCN-Daily (US HCN)", description: "Daily weather history for the 1,218 stations of the US Historical Climatology Network, ready for analysis: the station dimension, monthly climate per station with 1991-2020 normals and anomalies, yearly anomalies by state, and the New York Central Park daily view. Refreshed daily from NOAA (bronze and silver behind it). Query it in Trino as lake.noaa_gold.*, or from a notebook through the Iceberg REST catalog."}}) { urn } }' | said "data product"
   R=$(printf '%s\n' $GOLD | jq -Rn '[inputs | select(length>0)]')
