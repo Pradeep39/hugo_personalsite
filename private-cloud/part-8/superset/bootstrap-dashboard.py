@@ -33,8 +33,9 @@ db = create("database", "database_name", "Weather Lakehouse", {
     "database_name": "Weather Lakehouse",
     "sqlalchemy_uri": "trino://superset@trino.lakehouse.svc:8080/lake",
     "expose_in_sqllab": True, "allow_run_async": False})
-ds = create("dataset", "table_name", "ghcn_weather_ny_cntrl_pk", {
-    "database": db, "schema": "noaa_weather", "table_name": "ghcn_weather_ny_cntrl_pk"})
+# the Central Park view in the gold layer (the first build's noaa_weather namespace was retired on 2026-12-21)
+ds = create("dataset", "table_name", "central_park_daily", {
+    "database": db, "schema": "noaa_gold", "table_name": "central_park_daily"})
 S.put(f"{B}/dataset/{ds}", json={"main_dttm_col": "obs_date"}).raise_for_status()
 
 
