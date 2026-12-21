@@ -7,6 +7,9 @@ For user <slug>, in namespace lakehouse:
                                                 spark-connect) at priority "interactive", Dynamic Allocation 0 to 4
   * Service            spark-connect-<slug>    sc://spark-connect-<slug>.lakehouse.svc:15002, set as SPARK_REMOTE in
                                                 the user's notebook server, so SparkSession.builder.getOrCreate() connects
+The server runs ghcr.io/pradeep39/spark-python (github.com/Pradeep39/jupyter-images): Spark 4.1.4 with Python 3.11 and 3.14,
+the notebook images' Pythons. Spark Connect runs a notebook's Python UDFs on the executors' Python, which must share the
+notebook's minor version, so each server sets spark.pyspark.python to the one its user's notebook runs.
 The application gets a fresh name at every start (a SparkApplication recreated under the same name too soon after a
 delete stays in PENDING_RERUN); the Service finds it by label. stop() deletes the user's applications; the queue and
 the Service stay (they hold nothing).
@@ -78,6 +81,11 @@ SPARK_CONF = {
 AMD64 = {"kubernetes.io/arch": "amd64"}
 DRIVER_SIZES = {"2g": {}, "4g": AMD64, "8g": AMD64, "16g": AMD64}
 DEFAULT_DRIVER = "2g"
+# Spark 4.1.4 + Python 3.11 and 3.14 (with numpy, pandas, pyarrow); pin a tag the workflow pushed, never latest
+SPARK_IMAGE = "ghcr.io/pradeep39/spark-python:2026-12-21-49d7b07"
+# the notebook images' Pythons: manimcommunity/manim (the Pi profiles) 3.11, pytorch-manim (the GPU profile) 3.14
+PYTHONS = {"3.11": "/opt/py3.11/bin/python", "3.14": "/opt/py3.14/bin/python"}
+DEFAULT_PYTHON = "3.11"
 S3_ENV = {"envFrom": [{"secretRef": {"name": "lakehouse-s3"}}], "env": [{"name": "AWS_REGION", "value": "us-east-1"}]}
 
 _api = None
@@ -97,7 +105,7 @@ def names(username):
             "remote": f"sc://spark-connect-{s}.{NAMESPACE}.svc:{PORT}"}
 
 
-def _application(username, n, driver_memory):
+def _application(username, n, driver_memory, python=DEFAULT_PYTHON):
     selector = DRIVER_SIZES[driver_memory]
     labels = {**MANAGED_BY, APP_LABEL: n["slug"], "kueue.x-k8s.io/queue-name": n["queue"],
               "kueue.x-k8s.io/priority-class": "interactive"}
@@ -108,11 +116,12 @@ def _application(username, n, driver_memory):
                                      kueue_queues.USERNAME_ANNOTATION: username}},
         "spec": {
             "type": "Python", "mode": "cluster", "pythonVersion": "3", "sparkVersion": "4.1.4",
-            "image": "spark:4.1.4-scala2.13-java21-python3-ubuntu", "imagePullPolicy": "IfNotPresent",
+            "image": SPARK_IMAGE, "imagePullPolicy": "IfNotPresent",
             "mainApplicationFile": "local:///opt/connect/connect_server.py",
             "restartPolicy": {"type": "OnFailure", "onFailureRetries": 3, "onFailureRetryInterval": 30,
                               "onSubmissionFailureRetries": 3, "onSubmissionFailureRetryInterval": 30},
-            "sparkConf": {**SPARK_CONF, "spark.driver.maxResultSize": f"{int(driver_memory[:-1]) * 256}m"},  # a quarter
+            "sparkConf": {**SPARK_CONF, "spark.driver.maxResultSize": f"{int(driver_memory[:-1]) * 256}m",  # a quarter
+                          "spark.pyspark.python": PYTHONS[python]},          # the executors' Python = the notebook's
             "volumes": [{"name": "connect", "configMap": {"name": "spark-connect"}}],
             "driver": {"cores": 1, "coreRequest": "500m", "memory": driver_memory, "serviceAccount": "spark-operator-spark",
                        "labels": {APP_LABEL: n["slug"]}, "volumeMounts": [{"name": "connect", "mountPath": "/opt/connect"}],
@@ -154,26 +163,31 @@ async def _apps(custom, n):
     return r.get("items", [])
 
 
-async def ensure(username, driver_memory=DEFAULT_DRIVER):
-    """The user's queue, Service and a running (or starting) server with a driver of driver_memory; a running server
-    of another size is replaced (driver memory can't change while it runs). Returns the names (with SPARK_REMOTE)."""
+async def ensure(username, driver_memory=DEFAULT_DRIVER, python=DEFAULT_PYTHON):
+    """The user's queue, Service and a running (or starting) server with a driver of driver_memory and executors on
+    the given Python (the user's notebook's); a running server of another size or Python is replaced (neither can
+    change while it runs). Returns the names (with SPARK_REMOTE)."""
     if driver_memory not in DRIVER_SIZES:
         driver_memory = DEFAULT_DRIVER
+    if python not in PYTHONS:
+        python = DEFAULT_PYTHON
     custom, core = await _apis()
     n = names(username)
     await _ensure_queue_and_service(custom, core, username, n)
     live = [a for a in await _apps(custom, n)
             if (a.get("status", {}).get("applicationState", {}).get("state") or "NEW")
             not in ("COMPLETED", "FAILED", "SUBMISSION_FAILED", "FAILING")]
-    if live and all(a["spec"]["driver"].get("memory") == driver_memory for a in live):
+    want = (driver_memory, SPARK_IMAGE, PYTHONS[python])
+    if live and all((a["spec"]["driver"].get("memory"), a["spec"].get("image"),
+                     a["spec"].get("sparkConf", {}).get("spark.pyspark.python")) == want for a in live):
         return n
-    for a in live:   # another size: replace it (the new one gets a fresh name)
+    for a in live:   # another size, image or Python: replace it (the new one gets a fresh name)
         await custom.delete_namespaced_custom_object("sparkoperator.k8s.io", "v1beta2", NAMESPACE, "sparkapplications",
                                                      a["metadata"]["name"])
         log.info("Spark Connect for %s: replaced %s (driver %s)", username, a["metadata"]["name"], a["spec"]["driver"].get("memory"))
-    app = _application(username, n, driver_memory)
+    app = _application(username, n, driver_memory, python)
     await custom.create_namespaced_custom_object("sparkoperator.k8s.io", "v1beta2", NAMESPACE, "sparkapplications", app)
-    log.info("Spark Connect for %s: created %s (driver %s)", username, app["metadata"]["name"], driver_memory)
+    log.info("Spark Connect for %s: created %s (driver %s, Python %s)", username, app["metadata"]["name"], driver_memory, python)
     return n
 
 
