@@ -64,11 +64,15 @@ Eight years and a whole new stack later, the answers match to the hundredth, eve
 
 | Question | 2018 (Presto) | 2026 (Trino on Iceberg) | SQL (Trino) |
 |---|---|---|---|
-| Hottest day | 105.98 °F, 1936-07-09 | 105.98 °F, 1936-07-09 | `SELECT max(tmax), max_by(obs_date, tmax) FROM lake.noaa_gold.central_park_daily` |
-| Coldest day | -14.98 °F, 1934-02-09 | -14.98 °F, 1934-02-09 | `SELECT min(tmin), min_by(obs_date, tmin) FROM lake.noaa_gold.central_park_daily` |
-| Warmest month | July 1999, 81.36 °F | July 1999, 81.36 °F | `SELECT year, month, avg((tmax + tmin) / 2) AS t FROM lake.noaa_gold.central_park_daily GROUP BY year, month ORDER BY t DESC LIMIT 1` |
-| Coldest month | February 1934, 19.90 °F | February 1934, 19.90 °F | `SELECT year, month, avg((tmax + tmin) / 2) AS t FROM lake.noaa_gold.central_park_daily GROUP BY year, month ORDER BY t LIMIT 1` |
-| Wettest month | August 2011, 18.95 in | August 2011, 18.95 in | `SELECT year, month, sum(prcp_in) AS p FROM lake.noaa_gold.central_park_daily GROUP BY year, month ORDER BY p DESC LIMIT 1` |
+| Hottest day in New York | 105.98 °F, 1936-07-09 | 105.98 °F, 1936-07-09 | `SELECT max(tmax), max_by(obs_date, tmax) FROM lake.noaa_gold.central_park_daily` |
+| Coldest day in New York | -14.98 °F, 1934-02-09 | -14.98 °F, 1934-02-09 | `SELECT min(tmin), min_by(obs_date, tmin) FROM lake.noaa_gold.central_park_daily` |
+| Warmest month in New York | July 1999, 81.36 °F | July 1999, 81.36 °F | `SELECT year, month, avg((tmax + tmin) / 2) AS t FROM lake.noaa_gold.central_park_daily GROUP BY year, month ORDER BY t DESC LIMIT 1` |
+| Coldest month in New York | February 1934, 19.90 °F | February 1934, 19.90 °F | `SELECT year, month, avg((tmax + tmin) / 2) AS t FROM lake.noaa_gold.central_park_daily GROUP BY year, month ORDER BY t LIMIT 1` |
+| Wettest month in New York | August 2011, 18.95 in | August 2011, 18.95 in | `SELECT year, month, sum(prcp_in) AS p FROM lake.noaa_gold.central_park_daily GROUP BY year, month ORDER BY p DESC LIMIT 1` |
+| Coldest month across the contiguous US, against normal (new) | not asked: Central Park only | February 1936, 10.15 °F below the 1991-2020 normal | `SELECT m.year, m.month, avg(m.tavg_anomaly_f) AS a FROM lake.noaa_gold.station_monthly m JOIN lake.noaa_gold.dim_station s USING (station_id) WHERE s.state NOT IN ('AK', 'HI') AND m.temp_days >= 25 GROUP BY m.year, m.month HAVING count(*) >= 300 ORDER BY a LIMIT 1` |
+| Hottest month across the contiguous US (new) | not asked: Central Park only | July 1901, 78.22 °F; July 1936 close behind, 77.93 °F | `SELECT m.year, m.month, avg(m.tavg_f) AS t FROM lake.noaa_gold.station_monthly m JOIN lake.noaa_gold.dim_station s USING (station_id) WHERE s.state NOT IN ('AK', 'HI') AND m.temp_days >= 25 GROUP BY m.year, m.month HAVING count(*) >= 300 ORDER BY t DESC LIMIT 2` |
+
+The two new rows average the raw HCN station data equally; NOAA's official national rankings use adjusted, area-weighted data, so they can differ.
 
 ### Step 3: Superset instead of Tableau
 
