@@ -1,4 +1,4 @@
-baseURL: https://192.168.86.4/mysite/public
+baseURL: https://pradeepr.cloud/   # the site manager sets the same at build time (2026-12-25; was a LAN address)
 languageCode: en-us
 title: Pradeep's Cloud Blog
 uglyURLs: true
@@ -10,6 +10,8 @@ module:
   mounts:
   - source: static/files
     target: static/files
+  - source: static/robots.txt   # custom mounts replace Hugo's default static mount, so name it
+    target: static/robots.txt
   - source: ./node_modules/flag-icons/flags
     target: static/flags
   - source: ./node_modules/@fontsource/mulish/files

@@ -1,0 +1,5 @@
+# pradeepr.cloud: everything may be crawled; the sitemap lists every page.
+User-agent: *
+Allow: /
+
+Sitemap: https://pradeepr.cloud/sitemap.xml

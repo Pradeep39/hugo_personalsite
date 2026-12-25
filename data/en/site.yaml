@@ -26,4 +26,4 @@ openGraph:
   type: website
   description: "Pradeep Reddy's cloud blog, served from a private cloud of palm-sized Raspberry Pis: Kubernetes, data engineering, lakehouses and the math behind AI."
   image: images/author/Pradeep.png
-  url: https://www.pradeepr.cloud
+  url: https://pradeepr.cloud/
