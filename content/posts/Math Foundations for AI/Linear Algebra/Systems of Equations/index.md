@@ -1,15 +1,16 @@
 ---
 title: "2. Solving Systems of Linear Equations"
 date: 2025-12-25
-description: 2. Solving Systems of Linear Equations
+description: "Solve systems of linear equations with matrices: elimination, the geometry of intersecting lines and planes, and why AI depends on them."
 menu:
   sidebar:
     name: 2. Solving Systems of Linear Equations
     identifier: systems-of-linear-equations
     parent: linalg
     weight: 14
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Linear Algebra", "Math for AI", "Linear Equations", "Gaussian Elimination"]
+categories: ["Math for AI"]
+images: ["hero.png"]
 ---
 ### Introduction
 Solving linear equations sits at the core of many AI methods because a wide range of learning and inference problems can be reduced to linear algebraic formulations. In optimization, which underpins nearly all machine learning training processes, linear systems arise when computing search directions or updating parameters. During machine learning model training, especially in areas like deep learning, linear algebra operations are repeatedly applied at massive scale. While gradient descent itself relies on matrix-vector multiplications that we gained an intuition on in the previous post, more advanced training strategies and model analyses often require solving linear systems to stabilize training, analyze convergence, or perform model compression and approximation. Overall, the ability to solve linear equations efficiently enables AI systems to scale, learn from large datasets, and perform reliable computations, making linear equation solvers a foundational tool in modern artificial intelligence.

@@ -1,7 +1,7 @@
 ---
 title: "6. Eigenvalues, Eigenvectors and the Singular Value Decomposition"
 date: 2026-11-25
-description: 6. Eigenvalues, Eigenvectors and the Singular Value Decomposition
+description: "Eigenvalues, eigenvectors and the singular value decomposition: their history, their geometry, and how SVD splits any matrix into rotations and a stretch."
 draft: false
 menu:
   sidebar:
@@ -9,8 +9,9 @@ menu:
     identifier: eigen-svd
     parent: linalg
     weight: 14
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Linear Algebra", "Math for AI", "Eigenvalues", "SVD"]
+categories: ["Math for AI"]
+images: ["hero.png"]
 ---
 ### A brief history of eigen-things
 

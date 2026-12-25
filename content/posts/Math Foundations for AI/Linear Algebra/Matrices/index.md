@@ -1,15 +1,16 @@
 ---
 title: "1. Gentle Introduction to Matrices and Linear Algebra"
 date: 2025-12-24
-description:  1. Gentle Introduction to Matrices and Linear Algebra
+description: "A gentle introduction to matrices as transformations of space: the intuition behind linear algebra and the matrix operations at the core of AI."
 menu:
   sidebar:
     name: 1. Gentle Introduction to Matrices and Linear Algebra
     identifier: matrices-linear-transforms
     parent: linalg
     weight: 14
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Linear Algebra", "Math for AI", "Matrices"]
+categories: ["Math for AI"]
+images: ["hero.png"]
 ---
 ### Introduction
 Linear algebra provides the foundational framework for data manipulation in artificial intelligence. It enables crucial operations such as data preprocessing, transformation, and model optimization through the use of vectors and matrices. In neural networks, matrix operations are central to the training and inference processes, forming the computational core that ensures both efficiency and high performance. A matrix is most intuitively understood as a transformation of space. For instance, multiplying by a `1 x 1` matrix transforms a one-dimensional space, such as a line. A `2 x 2` matrix transforms two-dimensional space, while a `3 x 3` matrix transforms three-dimensional space. More generally, an `n x n` matrix represents a transformation of n-dimensional space. Viewing matrices this way provides a deeper and more unified understanding of matrix operations, especially multiplication, as compositions of transformations rather than mere numerical operations.

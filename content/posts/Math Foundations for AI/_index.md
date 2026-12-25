@@ -4,5 +4,5 @@ menu:
   sidebar:
     name: Math Foundations for AI
     identifier: math-ai-foundations
-    weight: 13
+    weight: 12
 ---

@@ -1,15 +1,16 @@
 ---
 title: "5. Least Square Approximation for Linear Regression"
 date: 2026-01-14
-description: 5. Least Square Approximation for Linear Regression
+description: "Least squares for linear regression: from Gauss to the normal equations and projections, fitting a line to data with linear algebra."
 menu:
   sidebar:
     name: 5. Least Square Approximation for Linear Regression
     identifier: Least-Squares-linear-regression
     parent: linalg
     weight: 14
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Linear Algebra", "Math for AI", "Least Squares", "Linear Regression"]
+categories: ["Math for AI"]
+images: ["hero.png"]
 ---
 ### Invention of Least Squares method
 

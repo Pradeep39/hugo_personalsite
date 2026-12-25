@@ -1,15 +1,16 @@
 ---
 title: "4. Four Fundamental Subspaces"
 date: 2026-01-05
-description: 4. Four Fundamental Subspaces
+description: "The four fundamental subspaces of a matrix, column space, null space, row space and left null space, and what they reveal about it."
 menu:
   sidebar:
     name: 4. Four Fundamental Subspaces
     identifier: systems-of-linear-equations-four-subspaces
     parent: linalg
     weight: 14
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Linear Algebra", "Math for AI", "Vector Spaces", "Subspaces"]
+categories: ["Math for AI"]
+images: ["hero.png"]
 ---
 ### History of Linear Algebra
 The invention of the Cartesian Coordinate System in 1637 by René Descartes connected the fields of geometry and algebra into analytic geometry. His work, primarily detailed in his influential book La Géométrie, showed how geometric points, lines, and planes could be represented by algebraic equations. In Cartesian geometry, lines and planes are represented by linear equations. Computing their intersections amounts to solving systems of linear equations. This is a core part of linear algebra. Later in 1848, the field of linear algebra continued to evolve when J.J. Sylvester introduced the term matrix, the Latin word for womb, to refer to an array of numbers. Later, his collaborator Arthur Cayley nurtured this nascent field by studying compositions of linear transformations. In 1855, he defined matrix multiplication so that the matrix of coefficients for the composite transformation ST is the product of the matrices for S and T. Arthur Cayley documented matrix multiplication, foundational to modern linear algebra, in his groundbreaking 1858 paper, A Memoir on the Theory of Matrices, published in the Philosophical Transactions of the Royal Society of London. 

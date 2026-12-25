@@ -1,7 +1,7 @@
 ---
 title: "Visualize/Analyze Progression of COVID-19 (Part 2 of 2)"
 date: 2020-03-22
-description: Visualizing the progression of COVID-19 in the US, and the link between testing and containment
+description: "COVID-19's progression in the US in March 2020, and the evidence linking testing per million people to containing the outbreak."
 menu:
   sidebar:
     name: Visualize and Analyze Progression of COVID-19 (Part 2 of 2)
@@ -10,6 +10,7 @@ menu:
     weight: 11
 tags: ["COVID-19", "Data Visualization", "Plotly", "Matplotlib", "Jupyter"]
 categories: ["Data Visualization"]
+images: ["hero.png"]
 ---
 
 *Originally published on [LinkedIn](https://www.linkedin.com/pulse/visualizeanalyze-progression-covid-19-part-2-pradeep-reddy/) on March 22, 2020.*

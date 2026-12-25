@@ -1,15 +1,16 @@
 ---
 title: "3. Higher Dimensional Systems of Linear Equations"
 date: 2025-12-31
-description: 3. Solving Systems of Linear Equations in Higher Dimensions
+description: "Linear systems in four or more dimensions: from Hinton's tesseract to solving and picturing higher-dimensional systems with matrices."
 menu:
   sidebar:
     name: 3. Higher Dimensional Systems of Linear Equations
     identifier: systems-of-linear-equations-high-dimensions
     parent: linalg
     weight: 14
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Linear Algebra", "Math for AI", "Linear Equations", "Higher Dimensions"]
+categories: ["Math for AI"]
+images: ["hero.png"]
 ---
 ### Introduction to Higher Dimensions
 

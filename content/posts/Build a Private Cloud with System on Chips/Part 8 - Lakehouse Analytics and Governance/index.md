@@ -1,7 +1,7 @@
 ---
 title: "Part 8 - Enable Lakehouse Analytics and Governance with Trino, Superset, Notebooks and DataHub"
 date: 2026-12-16
-description: Build a personal private cloud with palm sized system on chips (SoCs)
+description: "Trino scaled by KEDA, Superset dashboards, Spark Connect notebooks and DataHub lineage on an Iceberg lakehouse, sharing Raspberry Pis through Kueue."
 draft: false
 menu:
   sidebar:
@@ -9,8 +9,9 @@ menu:
     identifier: private-cloud-part8
     parent: private-cloud
     weight: 21
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Kubernetes", "Raspberry Pi", "Private Cloud", "Homelab", "Trino", "KEDA", "Kueue", "Superset", "DataHub", "Apache Iceberg", "Spark Connect"]
+categories: ["Private Cloud"]
+images: ["hero.png"]
 ---
 
 [Part 7]({{< relref "posts/Build a Private Cloud with System on Chips/Part 7 - Mount a Lakehouse and an AI Store/index.md" >}}) gave the private cloud a lakehouse: RustFS with its built-in Iceberg REST catalog, and a Spark pipeline that refines NOAA's weather history into bronze, silver and gold Iceberg tables. This part makes those tables useful and trustworthy. For analytics and BI: Trino for SQL, Superset for dashboards, notebooks with Spark, and Kueue to share the cluster between them and the pipeline. For governance, DataHub, because when a number on a dashboard looks wrong, the first question is where it came from and the second is what else it feeds; DataHub answers both, from the raw NOAA files through every Spark job and table to the charts, alongside domains, data products and owners.

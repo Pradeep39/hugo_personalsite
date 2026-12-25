@@ -1,15 +1,16 @@
 ---
 title: "Part 1 - Build the Cloud"
 date: 2025-01-10
-description: Build a personal private cloud with palm sized system on chips (SoCs)
+description: "Build a private Kubernetes cloud on palm-sized Raspberry Pi 5 boards, from the parts list and operating system to a working cluster."
 menu:
   sidebar:
     name: Part 1 - Build the Cloud
     identifier: private-cloud-part1
     parent: private-cloud
     weight: 14
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Kubernetes", "Raspberry Pi", "Private Cloud", "Homelab"]
+categories: ["Private Cloud"]
+images: ["hero.png"]
 ---
 According to a [Cloud Native Computing Foundation (CNCF) report](https://www.cncf.io/reports/kubernetes-project-journey-report/), Kubernetes is the second largest open-source project in the world after Linux and the primary container orchestration tool for 71% of Fortune 100 companies. During the winter break of 2024, my passion for palm-sized computing blended with my apprehensions about diving deep into the world of Kubernetes (k8s), culminating in an unexpected yet worthwhile endeavor to build a private cloud, complete with a compute cloud fabric, distributed block/file storage, and an S3-compliant distributed object storage. These foundational cloud primitives resembling EC2, EBS, and EFS services in the AWS cloud have the potential to enable compute/io intensive ML & Data Engineering workloads using a modern lakehouse architecture with Spark, Iceberg, Jupyter, and Trino on Kubernetes (k8s). In a subsequent part of this series, we will put this stack to test by processing a real-world Global Historical Climatology Network Daily (GHCNd) dataset, which contains daily climate data from land surface stations across the globe dating back to the 1900s. [National Oceanic and Atmospheric Administration (NOAA)](https://www.noaa.gov/) publicly makes this dataset available.
 

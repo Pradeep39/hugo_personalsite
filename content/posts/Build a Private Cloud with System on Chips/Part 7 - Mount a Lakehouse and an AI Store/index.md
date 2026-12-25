@@ -1,7 +1,7 @@
 ---
 title: "Part 7 - Mount a Lakehouse and an AI Store"
 date: 2026-12-15
-description: "Build a personal private cloud with palm sized system on chips (SoCs)"
+description: "Move a private cloud from MinIO to RustFS and build an Apache Iceberg lakehouse on its REST catalog with Spark, plus an AI store."
 draft: false
 menu:
   sidebar:
@@ -9,8 +9,9 @@ menu:
     identifier: mounting-a-lakehouse-and-an-ai-store-on-a-new-object-store
     parent: private-cloud
     weight: 20
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Kubernetes", "Raspberry Pi", "Private Cloud", "Homelab", "RustFS", "Apache Iceberg", "Apache Spark", "Lakehouse"]
+categories: ["Private Cloud"]
+images: ["hero.png"]
 ---
 
 The earlier parts built a private cloud on palm sized Raspberry Pis and kept its traffic post-quantum ready. Everything that needs to be stored as files, from this website to the notebooks' datasets, lives in one place: an S3-compatible object store. This part replaces that object store, and then builds two things on top of the new one: a **lakehouse**, Apache Iceberg tables that Spark writes and any Iceberg engine can query, and an **AI store** for the datasets and model files that the JupyterHub notebooks from [Part 5]({{< relref "posts/Build a Private Cloud with System on Chips/Part 5 - Notebooks with Kueue/index.md" >}}) read and write.
@@ -177,6 +178,17 @@ Each JupyterHub user from Part 5 will get a key limited to their own prefix plus
 
 ### What comes next
 
-* Retire MinIO once RustFS has run the website for a while: the tenant, its operator and its Longhorn volumes.
+* Done on December 25, 2026: retire MinIO, the tenant, its operator and its Longhorn volumes (see the addendum below).
 * Part 8, coming next: analytics and BI on the lakehouse with Trino and Superset, Trino and Spark sharing the cluster through Kueue, and lineage in DataHub.
 * Build the AI store: the `models` and `datasets` buckets, and per-user keys for the notebooks.
+
+### Addendum (December 25, 2026): MinIO retired
+
+RustFS has served this website since December 15 and holds the lakehouse, so MinIO is gone, as planned under What comes next. Before anything was removed, every bucket was compared with RustFS: no object existed only in MinIO, and a final archive of its 1,978 objects is kept offline. Then, in this order:
+
+* The old address, `minio.pradeepr.cloud`, which had served the same pages from RustFS since Step 6, became a permanent (301) redirect to the same path on `rustfs.pradeepr.cloud`, so old links still work and search engines see one address instead of two.
+* The console went: its route, certificate, gateway listener and Dex client.
+* The tenant's Helm release, then its 12 Longhorn volumes. Their storage class keeps a volume after its claim is deleted (reclaim policy Retain), so the PVs and the Longhorn volumes had to be deleted too, which freed about 14 GiB of disk across the two replicas and 120 GiB of Longhorn's reservations.
+* The MinIO operator, its CRDs and its namespace.
+
+The `myminio` namespace stays: the site manager that edits and publishes this website lives there.

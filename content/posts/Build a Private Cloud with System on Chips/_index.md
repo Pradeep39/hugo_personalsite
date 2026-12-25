@@ -4,5 +4,5 @@ menu:
   sidebar:
     name: Build a Private Cloud
     identifier: private-cloud
-    weight: 13
+    weight: 11
 ---

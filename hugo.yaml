@@ -78,6 +78,9 @@ params:
 
   # Configure various features of this theme
   features:
+    # schema.org JSON-LD: BlogPosting for posts, WebSite + Person for the home page (2026-12-25, for search)
+    structuredData:
+      enable: true
     # [Deprecated] Enable dark theme
     # This is a deprecated setting, but has not been removed to maintain backward compatibility
     # If `theme` is set, the `darkMode` setting will be discarded.

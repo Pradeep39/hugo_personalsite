@@ -1,7 +1,7 @@
 ---
 title: "Part 6 - Make the Private Cloud Post-Quantum Ready"
 date: 2026-12-10
-description: Build a personal private cloud with palm sized system on chips (SoCs)
+description: "After the NSA's post-quantum advisory, inventory a private cloud's encryption and protect pod traffic with WireGuard and Rosenpass."
 draft: false
 menu:
   sidebar:
@@ -9,8 +9,9 @@ menu:
     identifier: private-cloud-part6
     parent: private-cloud
     weight: 19
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Kubernetes", "Raspberry Pi", "Private Cloud", "Homelab", "Post-Quantum Cryptography", "WireGuard", "Rosenpass"]
+categories: ["Private Cloud"]
+images: ["hero.png"]
 ---
 
 The first five parts built a private cloud and stacked a notebook platform on top of it. This part turns to how well it protects its traffic, and why that question can no longer wait for quantum computers. On December 2, 2026, the NSA advised the owners, operators and vendors of National Security Systems to [immediately accelerate the transition to post-quantum cryptography](https://www.nsa.gov/Press-Room/Press-Releases-Statements/Press-Release-View/Article/4662430/nsa-advises-immediate-transition-to-post-quantum-cryptography-to-protect-nation/). Two reasons stand out. Companies at the frontier of AI, which the advisory calls "frontier SI" companies, have responsibly disclosed to the U.S. government recent discoveries that affect the security of some cryptographic systems in use today, a threat that now sits alongside the long-standing one from quantum computing. And adversaries are already collecting encrypted traffic to decrypt once they can, a strategy known as "harvest now, decrypt later", so whatever is sent today is exposed tomorrow.

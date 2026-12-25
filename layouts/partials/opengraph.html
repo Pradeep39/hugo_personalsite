@@ -1,0 +1,36 @@
+{{- /* Toha v4.17's opengraph.html, with two changes for search and sharing (2026-12-25):
+       blog posts are og:type "article" (Toha only takes the type from a `type` front matter field, which Hugo also
+       uses to pick a layout), and they carry their published and modified times and tags. */ -}}
+{{ $title := .Params.title | default (index hugo.Data site.Language.Lang).site.openGraph.title | default site.Title }}
+{{ $type := (index hugo.Data site.Language.Lang).site.openGraph.type | default "website" }}
+{{ if and .IsPage (eq .Section "posts") }}{{ $type = "article" }}{{ end }}
+{{ $description := .Params.description | default (index hugo.Data site.Language.Lang).site.openGraph.description |
+default (index hugo.Data site.Language.Lang).site.description }}
+{{ $url := .Permalink | default (index hugo.Data site.Language.Lang).site.openGraph.url | default site.BaseURL }}
+
+<!-- ============ open graph tags ========== -->
+<meta property="og:title" content="{{ $title }}" />
+<meta property="og:type" content="{{ $type }}" />
+<meta property="og:description" content="{{ $description }}" />
+{{- $image := "" -}}
+{{- with .Params.images -}}
+  {{- $image = index . 0 -}}
+{{- else -}}
+  {{- $image = (index hugo.Data site.Language.Lang).site.openGraph.image | default (index hugo.Data site.Language.Lang).author.image -}}
+{{- end -}}
+{{- with $image }}
+  <meta property="og:image" content="{{ partial "helpers/get-image-url.html" (dict "context" $ "path" .) }}">
+{{- end }}
+<meta property="og:url" content="{{ $url }}">
+<meta property="og:site_name" content="{{ site.Title }}" />
+{{- if eq $type "article" }}
+{{- if not .Date.IsZero }}
+<meta property="article:published_time" content="{{ .Date.Format "2006-01-02T15:04:05Z07:00" }}" />
+{{- end }}
+{{- if not .Lastmod.IsZero }}
+<meta property="article:modified_time" content="{{ .Lastmod.Format "2006-01-02T15:04:05Z07:00" }}" />
+{{- end }}
+{{- range .Params.tags }}
+<meta property="article:tag" content="{{ . }}" />
+{{- end }}
+{{- end }}

@@ -1,7 +1,7 @@
 ---
 title: "Visualize/Analyze progression of COVID-19 (Part 1 of 2)"
 date: 2020-03-16
-description: Visualizing the spread of COVID-19 across the world with racing bars, scatter plots and maps
+description: "Visualizing COVID-19's spread across the world in March 2020 with Plotly and Matplotlib: racing bars, animated scatter plots and maps."
 menu:
   sidebar:
     name: Visualize and Analyze progression of COVID-19 (Part 1 of 2)
@@ -10,6 +10,7 @@ menu:
     weight: 10
 tags: ["COVID-19", "Data Visualization", "Plotly", "Matplotlib", "Jupyter"]
 categories: ["Data Visualization"]
+images: ["hero.png"]
 ---
 
 *Originally published on [LinkedIn](https://www.linkedin.com/pulse/visualizeanalyze-progression-covid-19-pradeep-reddy/) on March 16, 2020.*

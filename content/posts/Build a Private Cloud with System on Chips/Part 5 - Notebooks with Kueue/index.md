@@ -1,7 +1,7 @@
 ---
 title: "Part 5 - Stack a Notebook Platform on the Private Cloud with JupyterHub, Kueue and Single Sign-On"
 date: 2026-11-29
-description: Build a personal private cloud with palm sized system on chips (SoCs)
+description: "Run multi-user JupyterHub on a Raspberry Pi Kubernetes cloud, with a Kueue queue per user, GitHub single sign-on and a GPU node."
 draft: false
 menu:
   sidebar:
@@ -9,8 +9,9 @@ menu:
     identifier: private-cloud-part5
     parent: private-cloud
     weight: 18
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Kubernetes", "Raspberry Pi", "Private Cloud", "Homelab", "JupyterHub", "Kueue", "Single Sign-On", "GPU"]
+categories: ["Private Cloud"]
+images: ["hero.png"]
 ---
 
 The first four parts built a foundation: compute spread across seven Raspberry Pis, distributed block, file and object storage, and a standards-based front door to the Internet with Envoy Gateway. In this part, we will stack a higher-value service on top of it: a notebook platform built on JupyterHub, where each notebook server gets its compute from a Kueue quota, its storage from a Longhorn volume, and its access through GitHub single sign-on.

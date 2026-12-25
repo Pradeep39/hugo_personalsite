@@ -7,7 +7,7 @@ You can modify or distribute the theme without requiring any permission from the
 However, the theme author does not provide any warranty or takes any liability for any issue with the theme."
 
 # Meta description for your site.  This will help the search engines to find your site.
-description: Portfolio and personal blog of John Doe.
+description: "Pradeep Reddy's cloud blog, served from a private cloud of palm-sized Raspberry Pis: Kubernetes, data engineering, lakehouses and the math behind AI."
 
 # specify the list of custom menus that you want to show in the top navbar.
 # they will be separated by a divider from the main menus.
@@ -24,6 +24,6 @@ description: Portfolio and personal blog of John Doe.
 openGraph:
   title: Pradeep's Cloud Blog
   type: website
-  description: Portfolio and personal blog of Pradeep Reddy.
+  description: "Pradeep Reddy's cloud blog, served from a private cloud of palm-sized Raspberry Pis: Kubernetes, data engineering, lakehouses and the math behind AI."
   image: images/author/Pradeep.png
   url: https://www.pradeepr.cloud

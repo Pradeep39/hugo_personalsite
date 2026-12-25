@@ -1,7 +1,7 @@
 ---
 title: "Part 4 - Replace Ingress-Nginx with Envoy Gateway and the Gateway API"
 date: 2026-11-29
-description: Build a personal private cloud with palm sized system on chips (SoCs)
+description: "Replace the retired Ingress-Nginx with Envoy Gateway and the Kubernetes Gateway API on a Raspberry Pi cloud, with TLS and GitHub sign-in."
 draft: false
 menu:
   sidebar:
@@ -9,8 +9,9 @@ menu:
     identifier: private-cloud-part4
     parent: private-cloud
     weight: 17
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Kubernetes", "Raspberry Pi", "Private Cloud", "Homelab", "Envoy Gateway", "Gateway API"]
+categories: ["Private Cloud"]
+images: ["hero.png"]
 ---
 
 In Part 1 of this series, we built a private cloud from the ground up using palm-sized Raspberry Pi 5's. Part 2 saw us implement distributed file and block storage resembling EFS and EBS in AWS, and in Part 3 we layered an S3 API-compliant object storage on top and hosted a personal portfolio website on the World Wide Web. Every request to that website, and to every other application I have added to the cluster since, enters through one component: the Ingress-Nginx controller we installed in Step 1 of Part 3.

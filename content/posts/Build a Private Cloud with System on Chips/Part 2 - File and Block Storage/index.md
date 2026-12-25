@@ -1,15 +1,16 @@
 ---
 title: "Part 2 - Implement File and Block Storage"
 date: 2025-01-17
-description: Build a personal private cloud with palm sized system on chips (SoCs)
+description: "Add distributed file and block storage to a Raspberry Pi Kubernetes cluster through CSI, the private cloud's answer to AWS EFS and EBS."
 menu:
   sidebar:
     name: Part 2 - File and Block Storage
     identifier: private-cloud-part2
     parent: private-cloud
     weight: 15
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Kubernetes", "Raspberry Pi", "Private Cloud", "Homelab", "Storage", "CSI"]
+categories: ["Private Cloud"]
+images: ["hero.png"]
 ---
 
 In Part 1 of this series, we successfully built a private compute cloud on a palm-sized Raspberry Pi 5 cluster. As we stepped through the setup, we looked at how Kubernetes uses the Container Runtime Interface (CRI) to drive one or more containers per pod. We also examined how the Container Network Interface (CNI) helps provide an overlay network that implements the [Kubernetes network model](https://kubernetes.io/docs/concepts/services-networking/#the-kubernetes-network-model) and provides required intra- and inter-pod networking guarantees. In this part of the series, we focus on the Container Storage Interface (CSI) to add the foundational storage service capabilities that can provide block and file storage.Container Storage Interface started as an initiative to unify the storage interface across various Container orchestrators like Kubernetes, Mesos, Docker Swarm, and Cloud Foundry. For a deeper dive on how Storage providers implement CSI, see [this article](https://portworx.com/knowledge-hub/a-complete-guide-to-kubernetes-csi/). 

@@ -1,15 +1,16 @@
 ---
 title: "Part 3 - Realize Object Storage and build your own website"
 date: 2025-01-25
-description: Build a personal private cloud with palm sized system on chips (SoCs)
+description: "Layer S3-compatible object storage on a Raspberry Pi Kubernetes cloud, then host your own website from it, custom domain and TLS included."
 menu:
   sidebar:
     name: Part 3 - Object Storage
     identifier: private-cloud-part3
     parent: private-cloud
     weight: 16
-tags: ["Basic", "Multi-lingual"]
-categories: ["Basic"]
+tags: ["Kubernetes", "Raspberry Pi", "Private Cloud", "Homelab", "Object Storage", "MinIO", "Hugo"]
+categories: ["Private Cloud"]
+images: ["hero.png"]
 ---
 
 In Part 1 of this series, we built a private cloud from the ground up using palm-sized raspberry pi 5's. Part 2 saw us implement distributed file and block storage resembling EFS and EBS in AWS. In this part, we will layer an S3 API-compliant object storage on top of the distributed file storage. By the end of this article, we will have all the foundational building blocks necessary to build web, mobile, data, analytics, and machine learning applications. We will test the stack by creating a personal portfolio website and hosting it on the World Wide Web. We will leverage the object storage to store and serve the static content, similar to how we can host a static website from S3, augmented by Amazon CloudFront's content distribution network capabilities. Although Implementing a content distribution network on top of Kubernetes is beyond the scope of our exploration, it's in the realm of possibility with solutions such as [KubeCDN](https://github.com/ilhaan/kubeCDN). To implement an S3-compliant object storage layer in Kubernetes, we chose MinIO. It is a widely tested and implemented alternative to AWS S3 for various applications. I chose Minio for its simplicity in provisioning and minimal operational overhead. Before we install Minio, let's meet the following prerequisites:
@@ -238,3 +239,7 @@ mc idp openid add minio dex display_name="GitHub (via Dex)" \
 ```
 
 The root login still works on the LAN address. How the proxy in front of the console asks the gate is covered in Part 4, Step 6.
+
+### Addendum (December 25, 2026): MinIO retired, RustFS is the object store
+
+MinIO's community edition stopped publishing images in October 2025 and its repository was archived in April 2026, so in [Part 7]({{< relref "posts/Build a Private Cloud with System on Chips/Part 7 - Mount a Lakehouse and an AI Store/index.md" >}}) this website and a new lakehouse moved to [RustFS](https://rustfs.com/), an S3-compatible object store under Apache 2.0. MinIO itself was retired on December 25, 2026: the tenant, its operator and its console no longer run here, and the old address `minio.pradeepr.cloud` redirects to the same pages on RustFS. The steps above still show how this private cloud started; for a new build, follow Part 7's RustFS steps instead.
