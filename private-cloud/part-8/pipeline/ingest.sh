@@ -4,12 +4,19 @@
 #   by_year/version=<v>/     <current year>.csv.gz   (every station worldwide; the job keeps the HCN ones)
 #   ghcnd_hcn/version=<v>/   1,218 station .dly files (MODE=backfill only, 317 MB download)
 #   latest.txt                  the version just landed, for the Spark job
+#   reference/census/        the Census Bureau's 2024 ZCTA gazetteer (ZIP code centroids, public domain), landed once,
+#                            for the dashboards' "nearest station to a ZIP code"
 # Earlier versions stay put, so any load can be replayed. Needs rc, curl and the lakehouse key in the environment.
 set -eu
 MODE=${MODE:-incremental}
 BASE=https://www.ncei.noaa.gov/pub/data/ghcn/daily
 cd "${WORK:-/work}"
 rc alias set lake http://rustfs-svc.rustfs.svc:9000 "$AWS_ACCESS_KEY_ID" "$AWS_SECRET_ACCESS_KEY" >/dev/null
+ZCTA=2024_Gaz_zcta_national.txt
+if ! rc ls lake/noaa-raw/reference/census/ 2>/dev/null | grep -q "$ZCTA"; then
+  curl -sSf -o zcta.zip https://www2.census.gov/geo/docs/maps-data/data/gazetteer/2024_Gazetteer/2024_Gaz_zcta_national.zip
+  unzip -o -q zcta.zip "$ZCTA" && rc cp "$ZCTA" lake/noaa-raw/reference/census/$ZCTA && echo "landed $ZCTA"
+fi
 curl -sSfO $BASE/ghcnd-version.txt
 V=$(grep -oE '[0-9]+\.[0-9]+-[a-z]+-[0-9]+' ghcnd-version.txt | head -1)
 [ -n "$V" ] || { echo "no version in ghcnd-version.txt"; exit 1; }

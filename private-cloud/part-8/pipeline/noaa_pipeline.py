@@ -9,10 +9,17 @@
                                        1991-2020 normals and the anomaly against them
           noaa_gold.state_annual       state-year: mean temperature anomaly, precipitation against normal, hot days
           noaa_gold.daily_by_calendar_day  silver by station and calendar day, partitioned by month and day
+          noaa_gold.station_monthly_cube   the "Weather by location" dashboard's cube: station_monthly with the station
+                                       attributes and the dashboard's labels joined in, partitioned by state and sorted
+                                       by station, so a station's charts read one small file instead of joining all of it
+          noaa_gold.station_records    one row per station: years of record and its extremes with when they happened
+          noaa_gold.zip_station        every US ZIP code (Census ZCTA centroid) with its nearest station still reporting
+          noaa_gold.dim_lower48        the contiguous US as one WKT polygon (lower48.py), for "is this location in it?"
 
 MODE=backfill    bronze from the full HCN archive (all years), then by_year for the current year, then silver + gold
 MODE=incremental bronze: replace the current year from NOAA's by_year file; silver: replace the current decade; gold
-Skips everything when the landed NOAA version is already in bronze.
+                 Skips everything when the landed NOAA version is already in bronze.
+MODE=gold        gold only, from the silver already there (after a change to the gold tables)
 """
 import os
 
@@ -72,7 +79,9 @@ BRONZE = "noaa_bronze.observations"
 ensure(BRONZE, """station_id STRING, obs_date DATE, element STRING, value INT, mflag STRING, qflag STRING,
                   sflag STRING, obs_time STRING, source STRING, noaa_version STRING, ingested_at TIMESTAMP""",
        "years(obs_date)")
-if MODE == "incremental" and not is_empty(BRONZE) and \
+if MODE == "gold":
+    pass                                                           # gold only: bronze and silver stay as they are
+elif MODE == "incremental" and not is_empty(BRONZE) and \
         spark.table(f"lake.{BRONZE}").where(F.col("noaa_version") == VERSION).limit(1).count():
     print(f"NOAA version {VERSION} is already in bronze; nothing to do")
     spark.stop()
@@ -93,7 +102,9 @@ by_year = (spark.read.csv(f"{RAW}/by_year/version={VERSION}/{YEAR}.csv.gz",
            .select("station_id", F.to_date("d", "yyyyMMdd").alias("obs_date"), "element", "value",
                    "mflag", "qflag", "sflag", "obs_time", F.lit("by_year").alias("source"), *provenance))
 
-if MODE == "backfill":
+if MODE == "gold":
+    pass
+elif MODE == "backfill":
     # the archive: ID 1-11, YEAR 12-15, MONTH 16-17, ELEMENT 18-21, then 31 x (VALUE 5, MFLAG, QFLAG, SFLAG)
     days = F.array(*[F.struct(
         F.substring("value", 22 + 8 * d, 5).cast("int").alias("v"),
@@ -143,7 +154,7 @@ silver = (wide.select(
             "snwd_mm", "awnd_ms", "tmax_f", "tmin_f", "tavg_f", "prcp_in", "snow_in", "noaa_version"))
 if MODE == "backfill":
     replace_all(silver, SILVER)
-else:
+elif MODE != "gold":
     replace_partitions(silver, SILVER)
 
 # ---------------------------------------------------------------- gold
@@ -209,7 +220,91 @@ ensure("noaa_gold.daily_by_calendar_day", """station_id STRING, name STRING, sta
        day INT, tmax_f DOUBLE, tmin_f DOUBLE, tavg_f DOUBLE, prcp_in DOUBLE, snow_in DOUBLE""", "month, day")
 replace_all(by_day.select(spark.table("lake.noaa_gold.daily_by_calendar_day").columns), "noaa_gold.daily_by_calendar_day")
 
+# The "Weather by location" cube. Every chart on that dashboard filters on one station (State and Station
+# dropdowns): on station_monthly joined to dim_station that meant reading and joining all 1.6 million rows for each
+# chart, a dozen at a time (about a minute per chart). Here the join and the dashboard's derived columns are done
+# once, the table is partitioned by state and sorted by station within it, so Trino reads one state's file and the
+# Parquet statistics skip to the station.
+dim = spark.table("lake.noaa_gold.dim_station")
+cube = (spark.table("lake.noaa_gold.station_monthly")
+        .join(dim.select("station_id", F.col("name").alias("station_name"), "state", "state_name", "latitude",
+                         "longitude", "elevation_m"), "station_id")
+        .withColumn("station_label", F.concat_ws(" - ", "state", "station_name"))
+        .withColumn("decade", (F.col("year") / 10).cast("int") * 10)
+        .withColumn("month_label", F.format_string("%02d %s", F.col("month"), F.date_format("month_start", "MMM"))))
+new_cube = not spark.catalog.tableExists("lake.noaa_gold.station_monthly_cube")
+ensure("noaa_gold.station_monthly_cube", """station_id STRING, month INT, year INT, temp_days BIGINT, prcp_days BIGINT,
+       tmax_avg_f DOUBLE, tmin_avg_f DOUBLE, tavg_f DOUBLE, tmax_max_f DOUBLE, tmin_min_f DOUBLE, hot_days BIGINT,
+       frost_days BIGINT, prcp_in DOUBLE, snow_in DOUBLE, tavg_normal_f DOUBLE, prcp_normal_in DOUBLE,
+       tavg_anomaly_f DOUBLE, prcp_pct_of_normal DOUBLE, month_start DATE, station_name STRING, state STRING,
+       state_name STRING, latitude DOUBLE, longitude DOUBLE, elevation_m DOUBLE, station_label STRING, decade INT,
+       month_label STRING""", "state")
+if new_cube:   # Iceberg's own write shuffle (distribution-mode hash) keeps the table's sort order, not a DataFrame sort
+    spark.sql("ALTER TABLE lake.noaa_gold.station_monthly_cube WRITE ORDERED BY station_label, year, month")
+cube_cols = spark.table("lake.noaa_gold.station_monthly_cube").columns
+replace_all(cube.select(cube_cols), "noaa_gold.station_monthly_cube")
+
+# Each station's records, with when they happened (the dashboard's cards). The same measures as before: hottest day =
+# the highest daily maximum, coldest night = the lowest daily minimum, wettest month = the most precipitation in one
+# calendar month. A tie goes to the most recent date; ties counts how many other days (months) share the record.
+def extreme(df, value, when, desc):
+    w = Window.partitionBy("station_id").orderBy(F.col(value).desc() if desc else F.col(value).asc(), F.col(when).desc())
+    best = F.max(value) if desc else F.min(value)
+    return (df.where(F.col(value).isNotNull())
+            .withColumn("rk", F.row_number().over(w))
+            .withColumn("best", best.over(Window.partitionBy("station_id")))
+            .groupBy("station_id").agg(F.first(F.when(F.col("rk") == 1, F.col(value)), True).alias(value),
+                                       F.first(F.when(F.col("rk") == 1, F.col(when)), True).alias(when),
+                                       (F.sum(F.when(F.col(value) == F.col("best"), 1).otherwise(0)) - 1).alias("ties")))
+hot = extreme(daily.select("station_id", "obs_date", "tmax_f"), "tmax_f", "obs_date", True) \
+    .select("station_id", F.col("tmax_f").alias("hottest_f"), F.col("obs_date").alias("hottest_date"),
+            F.col("ties").alias("hottest_ties"))
+cold = extreme(daily.select("station_id", "obs_date", "tmin_f"), "tmin_f", "obs_date", False) \
+    .select("station_id", F.col("tmin_f").alias("coldest_f"), F.col("obs_date").alias("coldest_date"),
+            F.col("ties").alias("coldest_ties"))
+sm_all = spark.table("lake.noaa_gold.station_monthly")
+wet = extreme(sm_all.select("station_id", "month_start", "prcp_in"), "prcp_in", "month_start", True) \
+    .select("station_id", F.col("prcp_in").alias("wettest_in"), F.col("month_start").alias("wettest_month"),
+            F.col("ties").alias("wettest_ties"))
+years = sm_all.groupBy("station_id").agg(F.countDistinct("year").alias("years"))
+records = (dim.select("station_id", F.col("name").alias("station_name"), "state",
+                      F.concat_ws(" - ", "state", "name").alias("station_label"))
+           .join(years, "station_id", "left").join(hot, "station_id", "left")
+           .join(cold, "station_id", "left").join(wet, "station_id", "left"))
+ensure("noaa_gold.station_records", """station_id STRING, station_name STRING, state STRING, station_label STRING,
+       years BIGINT, hottest_f DOUBLE, hottest_date DATE, hottest_ties BIGINT, coldest_f DOUBLE, coldest_date DATE,
+       coldest_ties BIGINT, wettest_in DOUBLE, wettest_month DATE, wettest_ties BIGINT""", "state")
+replace_all(records.select(spark.table("lake.noaa_gold.station_records").columns), "noaa_gold.station_records")
+
+# ZIP code -> nearest station, for the dashboards' ZIP box: every ZCTA centroid in the Census Bureau's gazetteer
+# (landed by ingest.sh) against the stations still reporting (last year of record this year or last), by great-circle
+# distance. 33,000 ZIP codes x 1,218 stations is a small broadcast cross join.
+ZCTA = f"{RAW}/reference/census/2024_Gaz_zcta_national.txt"
+gaz = spark.read.option("header", True).option("sep", "\t").csv(ZCTA)
+gaz = gaz.toDF(*[c.strip() for c in gaz.columns])
+zips = gaz.select(F.col("GEOID").alias("zip"), F.trim("INTPTLAT").cast("double").alias("zip_lat"),
+                  F.trim("INTPTLONG").cast("double").alias("zip_lon"))
+active = dim.where(F.col("last_year") >= YEAR - 1).select(
+    "station_id", F.col("name").alias("station_name"), "state", "latitude", "longitude")
+r = F.radians
+hav = (F.pow(F.sin((r("latitude") - r("zip_lat")) / 2), 2) +
+       F.cos(r("zip_lat")) * F.cos(r("latitude")) * F.pow(F.sin((r("longitude") - r("zip_lon")) / 2), 2))
+pairs = zips.crossJoin(F.broadcast(active)).withColumn("distance_km", F.round(2 * 6371.0 * F.asin(F.sqrt(hav)), 1))
+nearest = (pairs.withColumn("rk", F.row_number().over(Window.partitionBy("zip").orderBy("distance_km", "station_id")))
+           .where(F.col("rk") == 1)
+           .withColumn("station_label", F.concat_ws(" - ", "state", "station_name")))
+ensure("noaa_gold.zip_station", """zip STRING, zip_lat DOUBLE, zip_lon DOUBLE, station_id STRING, station_name STRING,
+       state STRING, station_label STRING, distance_km DOUBLE""", "truncate(1, zip)")
+replace_all(nearest.select(spark.table("lake.noaa_gold.zip_station").columns), "noaa_gold.zip_station")
+
+# The contiguous US boundary (one row of WKT, from lower48.py), so a dashboard can tell a location in the lower 48
+# from one in Canada, Mexico or overseas with Trino's ST_Contains.
+lower48 = spark.read.text(f"{RAW}/reference/census/lower48.wkt", wholetext=True).select(
+    F.lit("contiguous US").alias("name"), F.col("value").alias("wkt"))
+ensure("noaa_gold.dim_lower48", "name STRING, wkt STRING", "name")
+replace_all(lower48, "noaa_gold.dim_lower48")
+
 for t in [BRONZE, SILVER, "noaa_gold.dim_station", "noaa_gold.station_monthly", "noaa_gold.state_annual",
-          "noaa_gold.daily_by_calendar_day"]:
+          "noaa_gold.daily_by_calendar_day", "noaa_gold.station_monthly_cube", "noaa_gold.station_records", "noaa_gold.zip_station"]:
     print(t, spark.table(f"lake.{t}").count())
 spark.stop()

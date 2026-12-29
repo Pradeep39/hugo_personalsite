@@ -18,8 +18,11 @@ spec:
   privateKey: {algorithm: ECDSA, size: 256}
   issuerRef: {name: letsencrypt-prod, kind: Issuer}     # the lakehouse Issuer from 50-lakehouse-uis.yaml
 ---
-# Short paths. /today opens the dashboard in standalone mode (no Superset menus): a redirect can't add the ?standalone
-# query string, so Envoy answers with a tiny page that forwards there. The bare hostname is an index of the dashboards.
+# Short paths. /today and /weather-by-location (and /locate, the dashboard note's "use your location") ask the browser
+# for the visitor's location and open the dashboard in standalone mode (no Superset menus) at the nearest station
+# (?lat=&lon=, rounded to 0.01 degrees, read by the datasets with url_param); declined, unavailable or unanswered in
+# 10 s, they open it without (Central Park). /us-climate is national: a plain forward. The bare hostname is an index.
+# (Location since 2026-12-29.)
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: HTTPRouteFilter
 metadata: {name: dashboards-today, namespace: lakehouse}
@@ -30,10 +33,30 @@ spec:
     body:
       type: Inline
       inline: |
-        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Today in weather history</title>
-        <meta http-equiv="refresh" content="0; url=/superset/dashboard/today/?standalone=1">
-        <script>location.replace("/superset/dashboard/today/?standalone=1")</script></head>
-        <body><a href="/superset/dashboard/today/?standalone=1">Today in weather history</a></body></html>
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Today in weather history</title><style>
+        body{margin:0;min-height:100vh;background:#0d1626;color:#e8edf5;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;display:grid;place-items:center}
+        main{max-width:560px;padding:32px} h1{font-size:24px;margin:0 0 8px} p{color:#9aa7ba} a{color:#8fb3ff}
+        </style></head><body><main>
+        <h1>Today in weather history</h1>
+        <p id="msg">Opening today's weather at the station nearest you. Your browser asks first; only coordinates rounded to about 1 km are passed on, and nothing is stored.</p>
+        <p><a id="skip" href="/superset/dashboard/today/?standalone=1">Continue without my location</a> (Central Park, New York).</p>
+        <script>
+        var DASH = "/superset/dashboard/today/?standalone=1", done = false, msg = document.getElementById("msg");
+        function go(q) { if (done) return; done = true; location.replace(DASH + (q || "")); }
+        function here(p) { msg.textContent = "Found you. Opening the nearest station\u2026";
+          go("&lat=" + p.coords.latitude.toFixed(2) + "&lon=" + p.coords.longitude.toFixed(2)); }
+        if (!navigator.geolocation) go();
+        else {
+          var ask = function () { navigator.geolocation.getCurrentPosition(here, function () { go(); },
+                                   {enableHighAccuracy: false, timeout: 8000, maximumAge: 600000}); };
+          if (navigator.permissions && navigator.permissions.query)
+            navigator.permissions.query({name: "geolocation"}).then(function (s) { s.state === "denied" ? go() : ask(); }, ask);
+          else ask();
+          setTimeout(function () { go(); }, 10000);   // the prompt left unanswered
+        }
+        </script>
+        </main></body></html>
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: HTTPRouteFilter
@@ -60,10 +83,30 @@ spec:
     body:
       type: Inline
       inline: |
-        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Weather by location</title>
-        <meta http-equiv="refresh" content="0; url=/superset/dashboard/weather-by-location/?standalone=1">
-        <script>location.replace("/superset/dashboard/weather-by-location/?standalone=1")</script></head>
-        <body><a href="/superset/dashboard/weather-by-location/?standalone=1">Weather by location</a></body></html>
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Weather by location</title><style>
+        body{margin:0;min-height:100vh;background:#0d1626;color:#e8edf5;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;display:grid;place-items:center}
+        main{max-width:560px;padding:32px} h1{font-size:24px;margin:0 0 8px} p{color:#9aa7ba} a{color:#8fb3ff}
+        </style></head><body><main>
+        <h1>Weather by location</h1>
+        <p id="msg">Opening the weather station nearest you. Your browser asks first; only coordinates rounded to about 1 km are passed on, and nothing is stored.</p>
+        <p><a id="skip" href="/superset/dashboard/weather-by-location/?standalone=1">Continue without my location</a> (Central Park, New York).</p>
+        <script>
+        var DASH = "/superset/dashboard/weather-by-location/?standalone=1", done = false, msg = document.getElementById("msg");
+        function go(q) { if (done) return; done = true; location.replace(DASH + (q || "")); }
+        function here(p) { msg.textContent = "Found you. Opening the nearest station\u2026";
+          go("&lat=" + p.coords.latitude.toFixed(2) + "&lon=" + p.coords.longitude.toFixed(2)); }
+        if (!navigator.geolocation) go();
+        else {
+          var ask = function () { navigator.geolocation.getCurrentPosition(here, function () { go(); },
+                                   {enableHighAccuracy: false, timeout: 8000, maximumAge: 600000}); };
+          if (navigator.permissions && navigator.permissions.query)
+            navigator.permissions.query({name: "geolocation"}).then(function (s) { s.state === "denied" ? go() : ask(); }, ask);
+          else ask();
+          setTimeout(function () { go(); }, 10000);   // the prompt left unanswered
+        }
+        </script>
+        </main></body></html>
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: HTTPRouteFilter
@@ -88,6 +131,44 @@ spec:
         <a class="card" href="/weather-by-location" style="margin-top:12px"><b>Weather by location</b><span>Any station's typical year, its highs and lows and its long-term trend.</span></a>
         <a class="card" href="/us-climate" style="margin-top:12px"><b>US climate since 1895</b><span>Yearly temperature against the 1991-2020 normals, by state and decade.</span></a>
         <footer>Data: NOAA GHCN-Daily (US HCN), Open-Meteo. Built on the lakehouse described at <a href="https://pradeepr.cloud">pradeepr.cloud</a>.</footer>
+        </main></body></html>
+---
+# /locate: asks the browser for the visitor's location and opens "Weather by location" at the nearest station
+# (?lat=&lon=, which the dashboard's datasets read with url_param). The coordinates are rounded to 0.01° (about 1 km)
+# in the browser; nothing is stored. Linked from the dashboard's note. (2026-12-29)
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata: {name: dashboards-locate, namespace: lakehouse}
+spec:
+  directResponse:
+    statusCode: 200
+    contentType: text/html; charset=utf-8
+    body:
+      type: Inline
+      inline: |
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Weather by location</title><style>
+        body{margin:0;min-height:100vh;background:#0d1626;color:#e8edf5;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;display:grid;place-items:center}
+        main{max-width:560px;padding:32px} h1{font-size:24px;margin:0 0 8px} p{color:#9aa7ba} a{color:#8fb3ff}
+        </style></head><body><main>
+        <h1>Weather by location</h1>
+        <p id="msg">Opening the weather station nearest you. Your browser asks first; only coordinates rounded to about 1 km are passed on, and nothing is stored.</p>
+        <p><a id="skip" href="/superset/dashboard/weather-by-location/?standalone=1">Continue without my location</a> (Central Park, New York).</p>
+        <script>
+        var DASH = "/superset/dashboard/weather-by-location/?standalone=1", done = false, msg = document.getElementById("msg");
+        function go(q) { if (done) return; done = true; location.replace(DASH + (q || "")); }
+        function here(p) { msg.textContent = "Found you. Opening the nearest station\u2026";
+          go("&lat=" + p.coords.latitude.toFixed(2) + "&lon=" + p.coords.longitude.toFixed(2)); }
+        if (!navigator.geolocation) go();
+        else {
+          var ask = function () { navigator.geolocation.getCurrentPosition(here, function () { go(); },
+                                   {enableHighAccuracy: false, timeout: 8000, maximumAge: 600000}); };
+          if (navigator.permissions && navigator.permissions.query)
+            navigator.permissions.query({name: "geolocation"}).then(function (s) { s.state === "denied" ? go() : ask(); }, ask);
+          else ask();
+          setTimeout(function () { go(); }, 10000);   // the prompt left unanswered
+        }
+        </script>
         </main></body></html>
 ---
 apiVersion: gateway.networking.k8s.io/v1
@@ -115,6 +196,12 @@ spec:
     filters:
     - type: ExtensionRef
       extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: dashboards-us-climate}
+  - matches:
+    - path: {type: Exact, value: /locate}
+    - path: {type: Exact, value: /locate/}
+    filters:
+    - type: ExtensionRef
+      extensionRef: {group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: dashboards-locate}
   - matches:
     - path: {type: Exact, value: /weather-by-location}
     - path: {type: Exact, value: /weather-by-location/}
