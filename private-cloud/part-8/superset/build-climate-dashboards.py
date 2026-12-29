@@ -93,13 +93,16 @@ CENTRAL_PARK = "USW00094728"
 # Inside the contiguous US. A location: inside the lower-48 boundary (noaa_gold.dim_lower48, the Census Bureau's
 # nation outline; Toronto, Windsor, Tijuana, Juarez are outside, Detroit, San Diego, El Paso inside). A ZIP code: its
 # centroid in the lower-48 bounding box (every ZIP is in the US; the box leaves out Alaska, Hawaii, Puerto Rico and the
-# islands). Anything else gets Central Park, with a note on the station card.
+# islands). Anything else gets Central Park, with a note on the station card. Station lookups read
+# noaa_gold.station_lookup (dim_station in one file), as every chart query makes them. The boundary test is a priority (0 in,
+# 2 out, Central Park 1) inside the one-row pick, not a WHERE: as a constant filter Trino may evaluate it after the
+# join, once per cube row (159 KB polygon each time: minutes per chart).
 LOWER48 = "{lat} BETWEEN 24.3 AND 49.5 AND {lon} BETWEEN -125.0 AND -66.9"
 IN_LOWER48 = ("ST_Contains((SELECT ST_GeometryFromText(wkt) FROM lake.noaa_gold.dim_lower48), "
               "ST_Point({{ lon | float }}, {{ lat | float }}))")
 NEAREST_ACTIVE = """SELECT station_id, state, state || ' - ' || name AS station_label,
        round(great_circle_distance({{ lat | float }}, {{ lon | float }}, latitude, longitude), 1) AS distance_km
-FROM lake.noaa_gold.dim_station WHERE last_year >= year(current_date) - 1 ORDER BY 4 LIMIT 1"""
+FROM lake.noaa_gold.station_lookup WHERE last_year >= year(current_date) - 1 ORDER BY 4 LIMIT 1"""
 PICK = """(SELECT station_id, state, station_label, distance_km, near FROM (
 {%- set z = filter_values('zip', remove_filter=True) -%}
 {%- set lat = url_param('lat') -%}{%- set lon = url_param('lon') -%}
@@ -108,16 +111,16 @@ SELECT station_id, state, station_label, distance_km, 'ZIP code ' || zip AS near
 FROM lake.noaa_gold.zip_station WHERE zip IN {{ z | where_in }} AND """ + LOWER48.format(lat="zip_lat", lon="zip_lon") + """
 UNION ALL
 SELECT station_id, state, state || ' - ' || name, CAST(NULL AS double), 'outside:ZIP code ' || {{ z | where_in }}, 1
-FROM lake.noaa_gold.dim_station WHERE station_id = '""" + CENTRAL_PARK + """'
+FROM lake.noaa_gold.station_lookup WHERE station_id = '""" + CENTRAL_PARK + """'
 {%- elif lat and lon %}
-SELECT station_id, state, station_label, distance_km, 'your location' AS near, 0 AS prio FROM (""" + NEAREST_ACTIVE + """) n
-WHERE """ + IN_LOWER48 + """
+SELECT station_id, state, station_label, distance_km, 'your location' AS near,
+       IF(""" + IN_LOWER48 + """, 0, 2) AS prio FROM (""" + NEAREST_ACTIVE + """) n
 UNION ALL
 SELECT station_id, state, state || ' - ' || name, CAST(NULL AS double), 'outside:your location', 1
-FROM lake.noaa_gold.dim_station WHERE station_id = '""" + CENTRAL_PARK + """'
+FROM lake.noaa_gold.station_lookup WHERE station_id = '""" + CENTRAL_PARK + """'
 {%- else %}
 SELECT station_id, state, state || ' - ' || name AS station_label, CAST(NULL AS double) AS distance_km, '' AS near, 0 AS prio
-FROM lake.noaa_gold.dim_station WHERE station_id = '""" + CENTRAL_PARK + """'
+FROM lake.noaa_gold.station_lookup WHERE station_id = '""" + CENTRAL_PARK + """'
 {%- endif %}) ORDER BY prio LIMIT 1) p"""
 # The "Weather by location" charts read the dashboard's own cube (noaa_pipeline.py): station_monthly with the station
 # columns and labels already joined in, partitioned by state and sorted by station; joining on state as well lets
@@ -150,7 +153,7 @@ SELECT r.*,
      ELSE format('nearest station to %s, %.1f mi away', p.near, p.distance_km * 0.621371) END
   || '</div><div style="font-size:12px;opacity:0.65;margin-top:4px">' || format('records from %d to %d', d.first_year, d.last_year) || '</div></div>' AS station_card
 FROM lake.noaa_gold.station_records r
-JOIN lake.noaa_gold.dim_station d ON d.station_id = r.station_id
+JOIN lake.noaa_gold.station_lookup d ON d.station_id = r.station_id
 JOIN """ + PICK + """ ON r.state = p.state AND r.station_id = p.station_id""", cache_timeout=86400)
 # tavg_vs_early_f: the same yearly anomaly against the state's own 1901-1930 average instead of 1991-2020 (the
 # second trend chart: how far each year is from the climate of a century ago).
@@ -181,15 +184,23 @@ def picked_station(col):
             """{% set la = get_filters('latitude', remove_filter=True) | map(attribute='val') | map('float') | list %}"""
             """{% set lat = url_param('lat') %}{% set lon = url_param('lon') %}"""
             """{% if lo and la %}"""
-            f""" AND {col} = (SELECT station_id FROM lake.noaa_gold.dim_station ORDER BY """
+            f""" AND {col} = (SELECT station_id FROM lake.noaa_gold.station_lookup ORDER BY """
             """power(longitude - ({{ (lo | sum) / (lo | length) }}), 2) + power(latitude - ({{ (la | sum) / (la | length) }}), 2) LIMIT 1)"""
             """{% elif lat and lon %}"""
-            f""" AND {col} = (SELECT station_id FROM (SELECT station_id, 0 AS prio FROM ({NEAREST_ACTIVE}) n WHERE """
+            f""" AND {col} = (SELECT station_id FROM (SELECT station_id, IF("""
             + IN_LOWER48 +
-            f""" UNION ALL SELECT '{CENTRAL_PARK}', 1) ORDER BY prio LIMIT 1)"""
+            f""", 0, 2) AS prio FROM ({NEAREST_ACTIVE}) n UNION ALL SELECT '{CENTRAL_PARK}', 1) ORDER BY prio LIMIT 1)"""
             """{% else %}"""
             f""" AND {col} = '{CENTRAL_PARK}'"""
             """{% endif %}""")
+# The station card's "why this station" line. picked_station() runs earlier in the same template (inside the card's
+# subquery), so its Jinja variables lo/la (a map click) and lat/lon (the visitor's location) are already set here.
+WHY_STATION = (
+    """{% if lo and la %}'the station you clicked on the map'"""
+    """{% elif lat and lon %}CASE WHEN """ + IN_LOWER48 + """ THEN format('nearest station to your location, about %.0f mi away', """
+    """great_circle_distance({{ lat | float }}, {{ lon | float }}, v.latitude, v.longitude) * 0.621371) """
+    """ELSE 'your location is outside the contiguous US: showing Central Park' END"""
+    """{% else %}'Central Park, until you share your location or click a station'{% endif %}""")
 BANDS = [   # today's high vs normal, for the map's colours (label_colors in the dashboard)
     ("10 °F or more above normal", "#B2182B"), ("5 to 10 °F above", "#EF8A62"), ("within 5 °F of normal", "#BDBDBD"),
     ("5 to 10 °F below", "#67A9CF"), ("10 °F or more below", "#2166AC")]
@@ -243,7 +254,8 @@ CARD = dataset("today_station_card", f"""
 SELECT v.station_id, v.longitude, v.latitude, r.ord, r.label, r.value
 FROM ({tvs_sql(station_default=True)}) v
 CROSS JOIN UNNEST(ARRAY[
-  ROW(1, 'Station', v.station_name || ', ' || v.state_name),
+  ROW(0, 'Station', v.station_name || ', ' || v.state_name),
+  ROW(1, 'Why this station', """ + WHY_STATION + """),
   ROW(2, 'Temperature now', format('%.1f °F', v.temp_now_f)),
   ROW(3, 'Today''s high', format('%.1f °F', v.today_high_f)),
   ROW(4, 'High vs normal', format('%+.1f °F (normal %.0f °F)', v.high_vs_normal_f, v.normal_high_f)),
@@ -321,11 +333,12 @@ nat = {
         "y_axis_title": "°F vs 1901-1930", "y_axis_title_position": "Left", "color_scheme": "supersetColors"}),
     "map": chart("US: anomaly by state, 2015-2025", "country_map", NAT, {
         "select_country": "usa", "entity": "iso", "metric": m("AVG(tavg_anomaly_f)", "°F vs 1991-2020"),
-        "adhoc_filters": [f("year BETWEEN 2015 AND 2025")], "linear_color_scheme": "red_yellow_blue", "number_format": "+.2f"}),
+        "adhoc_filters": [f("year BETWEEN 2015 AND 2025")], "linear_color_scheme": "oranges", "number_format": "+.2f"}),   # every state is above normal: one-sided, light to dark
+    # blue below normal, red above, centred on 0 (pale yellow = normal); the few colder cells clip at -3
     "heat": chart("US: anomaly by state and decade", "heatmap_v2", NAT, {
         "x_axis": "decade", "groupby": "state", "metric": m("AVG(tavg_anomaly_f)", "°F"),
-        "adhoc_filters": [CONTIG], "linear_color_scheme": "red_yellow_blue", "show_legend": True, "show_values": False,
-        "normalize_across": "heatmap", "value_bounds": [None, None], "y_axis_format": "+.1f", "sort_x_axis": "alpha_asc", "sort_y_axis": "alpha_asc"}),
+        "adhoc_filters": [CONTIG], "linear_color_scheme": "blue_yellow_red", "show_legend": True, "show_values": False,
+        "normalize_across": "heatmap", "value_bounds": [-3, 3], "y_axis_format": "+.1f", "sort_x_axis": "alpha_asc", "sort_y_axis": "alpha_asc"}),
     "hot": chart("US: days at or above 90 °F per station, by decade", "echarts_timeseries_bar", NAT, {
         "x_axis": "decade", "metrics": [m("AVG(hot_days_per_station)", "hot days per station-year")],
         "adhoc_filters": [CONTIG, f("year < 2026")], "show_legend": False, "y_axis_format": ".1f", "show_value": True}),
@@ -373,7 +386,7 @@ loc = {
         **LTS, "metrics": [m("SUM(prcp_in)", "precipitation"), m("SUM(snow_in)", "snowfall")], "y_axis_format": ".0f"}),
     "mheat": chart("Station: mean temperature by month and decade (°F)", "heatmap_v2", LOC, {
         "x_axis": "month", "groupby": "decade", "metric": m("AVG(tavg_f)", "°F"), "adhoc_filters": [f("temp_days >= 25")],
-        "linear_color_scheme": "red_yellow_blue", "show_legend": True, "show_values": True, "normalize_across": "heatmap",
+        "linear_color_scheme": "blue_yellow_red", "show_legend": True, "show_values": True, "normalize_across": "heatmap",
         "y_axis_format": ".0f", "sort_x_axis": "alpha_asc", "sort_y_axis": "alpha_desc"}),
 }
 
@@ -493,10 +506,12 @@ def native_filter(fid, name, ds, column, default=None, parents=(), first_item=Fa
     return nf
 
 
-def dashboard(title, slug, rows, filters=(), old_slug=None, colors=None, cross_filter_scope=None, css=""):
+def dashboard(title, slug, rows, filters=(), old_slug=None, colors=None, cross_filter_scope=None, css="",
+              color_scheme="supersetColors"):
     """cross_filter_scope: {chart_id: [chart ids its clicks filter]}; every other chart ignores that chart's clicks.
-    css: the dashboard's own stylesheet."""
-    meta = {"native_filter_configuration": list(filters), "color_scheme": "supersetColors", "refresh_frequency": 0,
+    css: the dashboard's own stylesheet. color_scheme None: no dashboard-wide categorical scheme (Superset hands it to
+    every chart, and the state map then colours states by category instead of by value)."""
+    meta = {"native_filter_configuration": list(filters), "color_scheme": color_scheme, "refresh_frequency": 0,
             "cross_filters_enabled": True, "label_colors": {
                 "avg high": "#F28E2B", "mean high": "#F28E2B", "high": "#F28E2B", "low": "#76B7B2", "avg low": "#76B7B2", "mean low": "#76B7B2", "mean": "#E15759",
                 "avg temperature": "#4E79A7", "avg snowfall": "#E06C9F", "precipitation": "#4E79A7", "snowfall": "#A0CBE8",
@@ -532,7 +547,7 @@ d1 = dashboard("US climate since 1895", "us-climate", [
     [(nat["trend_early"], 12, 55)],
     [(nat["map"], 6, 70), (nat["heat"], 6, 70)],
     [(nat["hot"], 12, 45)],
-])
+], color_scheme=None)
 # The record cards are one-cell tables: no header row, no striping, and a click on the card filters nothing.
 CARDS = ", ".join(f"#chart-id-{loc[k]}" for k in ("station", "hottest", "coldest", "wettest"))
 # (display: none on the header breaks the table: Superset measures the header row before it shows the body)

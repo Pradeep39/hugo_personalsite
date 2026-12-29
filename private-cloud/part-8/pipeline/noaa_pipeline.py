@@ -15,6 +15,7 @@
           noaa_gold.station_records    one row per station: years of record and its extremes with when they happened
           noaa_gold.zip_station        every US ZIP code (Census ZCTA centroid) with its nearest station still reporting
           noaa_gold.dim_lower48        the contiguous US as one WKT polygon (lower48.py), for "is this location in it?"
+          noaa_gold.station_lookup     dim_station in one unpartitioned file, for the dashboards' per-query station lookups
 
 MODE=backfill    bronze from the full HCN archive (all years), then by_year for the current year, then silver + gold
 MODE=incremental bronze: replace the current year from NOAA's by_year file; silver: replace the current decade; gold
@@ -43,11 +44,13 @@ YEAR = int(VERSION.split("-")[-1][:4])           # 3.35-upd-2026121518 -> 2026
 
 def ensure(table, columns, partitioning):
     # Only create what is missing: even a no-op CREATE ... IF NOT EXISTS shows up in DataHub as a job writing the table.
+    # partitioning None: unpartitioned (a small lookup table read whole, best as one file).
     if spark.catalog.tableExists(f"lake.{table}"):
         return
     ns = table.rsplit(".", 1)[0]
     spark.sql(f"CREATE NAMESPACE IF NOT EXISTS lake.{ns}")
-    spark.sql(f"""CREATE TABLE IF NOT EXISTS lake.{table} ({columns}) USING iceberg PARTITIONED BY ({partitioning})
+    parts = f"PARTITIONED BY ({partitioning})" if partitioning else ""
+    spark.sql(f"""CREATE TABLE IF NOT EXISTS lake.{table} ({columns}) USING iceberg {parts}
                   TBLPROPERTIES ('write.distribution-mode' = 'hash', 'format-version' = '2')""")
 
 
@@ -303,6 +306,12 @@ lower48 = spark.read.text(f"{RAW}/reference/census/lower48.wkt", wholetext=True)
     F.lit("contiguous US").alias("name"), F.col("value").alias("wkt"))
 ensure("noaa_gold.dim_lower48", "name STRING, wkt STRING", "name")
 replace_all(lower48, "noaa_gold.dim_lower48")
+
+# dim_station as one small file: the dashboards look a station up in every chart query (nearest to a location, the
+# station card), and the state-partitioned dim_station is ~50 files to open each time.
+ensure("noaa_gold.station_lookup", """station_id STRING, name STRING, state STRING, state_name STRING, latitude DOUBLE,
+       longitude DOUBLE, elevation_m DOUBLE, first_year INT, last_year INT, days_of_record BIGINT""", None)
+replace_all(spark.table("lake.noaa_gold.dim_station").coalesce(1), "noaa_gold.station_lookup")
 
 for t in [BRONZE, SILVER, "noaa_gold.dim_station", "noaa_gold.station_monthly", "noaa_gold.state_annual",
           "noaa_gold.daily_by_calendar_day", "noaa_gold.station_monthly_cube", "noaa_gold.station_records", "noaa_gold.zip_station"]:

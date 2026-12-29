@@ -34,6 +34,17 @@ extraEnvRaw:
 - name: SUPERSET_OIDC_CLIENT_SECRET
   valueFrom: {secretKeyRef: {name: superset-oidc, key: client-secret}}
 configOverrides:
+  colors: |
+    # Temperature scales the built-in ones get backwards for these dashboards: red_yellow_blue paints the lowest
+    # value red. blue_yellow_red: cold/below normal blue, warm/above normal red (its colours reversed), centred on
+    # pale yellow. warm_anomaly: one-sided, light to dark red (the legacy state map can't use extra schemes; it
+    # uses the built-in oranges).
+    EXTRA_SEQUENTIAL_COLOR_SCHEMES = [
+        {"id": "blue_yellow_red", "label": "blue/yellow/red", "isDiverging": True,
+         "colors": ["#2c7bb6", "#abd9e9", "#ffffbf", "#fdae61", "#d7191c"]},
+        {"id": "warm_anomaly", "label": "warm (light to dark red)", "isDiverging": False,
+         "colors": ["#fff5eb", "#fdd0a2", "#fd8d3c", "#d94801", "#8c2d04"]},
+    ]
   proxy: |
     ENABLE_PROXY_FIX = True
     # Trino holds each query until 8 workers are up (required_workers_count on the connection); from zero that
