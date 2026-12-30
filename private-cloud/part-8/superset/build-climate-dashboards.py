@@ -126,8 +126,15 @@ FROM lake.noaa_gold.station_lookup WHERE station_id = '""" + CENTRAL_PARK + """'
 # columns and labels already joined in, partitioned by state and sorted by station; joining on state as well lets
 # Trino skip every other state's files. (Before: every chart joined all of station_monthly to dim_station and
 # filtered on the joined label, about a minute each with the dozen charts running at once.)
+# month_name: "Jan" .. "Dec" for the month axes, in calendar order. Superset sorts these category axes as text, so
+# each name carries (month - 1) zero-width spaces in front: invisible, but "Jan" < ZWSP+"Feb" < ZWSP ZWSP+"Mar" ...
+# (Before: the cube's month_label "01 Jan", whose number was only there for the order.)
 LOC = dataset("station_monthly_with_station", """
-SELECT c.*, CAST(NULL AS varchar) AS zip
+SELECT c.*, CAST(NULL AS varchar) AS zip,
+       rpad('', c.month - 1, U&'\\200B') || date_format(c.month_start, '%b') AS month_name,
+       -- the heatmaps sort their axis ignoring those invisible characters: they get the month as a date in a dummy
+       -- year instead, shown as "%b" (dates sort in calendar order)
+       date_add('month', c.month - 1, DATE '2000-01-01') AS month_of_year
 FROM lake.noaa_gold.station_monthly_cube c
 JOIN """ + PICK + """ ON c.state = p.state AND c.station_id = p.station_id""", "month_start")
 # The ZIP filter's options: every ZIP code, searched as you type (no default: until then, the location or Central Park).
@@ -469,27 +476,30 @@ loc = {
     "anom": chart("Station: yearly anomaly vs 1991-2020 (°F)", "echarts_timeseries_bar", LOC, {
         **LTS, "metrics": [m("AVG(tavg_anomaly_f)", "anomaly")], "show_legend": False, "y_axis_format": "+.1f"}),
     "monthly": chart("Station: average monthly temperature (°F) and snowfall (in)", "mixed_timeseries", LOC, {
-        "x_axis": "month_label", "metrics": [m("AVG(tavg_f)", "avg temperature")], "metrics_b": [m("AVG(snow_in)", "avg snowfall")],
+        "x_axis": "month_name", "metrics": [m("AVG(tavg_f)", "avg temperature")], "metrics_b": [m("AVG(snow_in)", "avg snowfall")],
         "adhoc_filters": [f("temp_days >= 25")], "adhoc_filters_b": [],
         "seriesType": "bar", "seriesTypeB": "line", "yAxisIndex": 0, "yAxisIndexB": 1, "show_value": True, "show_valueB": True,
         "markerEnabledB": True, "markerSizeB": 8, "y_axis_format": ".1f", "y_axis_format_secondary": ".2f",
         "y_axis_title": "°F", "y_axis_title_secondary": "in", "show_legend": True, "x_axis_sort_asc": True,
         "row_limit": 100, "row_limit_b": 100}),
     "strip": chart("Station: the year in colour, average °F by month", "heatmap_v2", LOC, {
-        "x_axis": "month_label", "groupby": "station_name", "metric": m("AVG(tavg_f)", "°F"), "adhoc_filters": [f("temp_days >= 25")],
+        "x_axis": "month_of_year", "x_axis_time_format": "%b", "time_grain_sqla": None, "groupby": "station_name", "metric": m("AVG(tavg_f)", "°F"), "adhoc_filters": [f("temp_days >= 25")],
         "linear_color_scheme": "blue_white_yellow", "show_legend": False, "show_values": True, "show_percentage": False, "normalize_across": "heatmap",
         "y_axis_format": ".1f", "sort_x_axis": "alpha_asc", "xscale_interval": 1, "left_margin": 0, "bottom_margin": "auto"}),
     "highlow": chart("Station: average high and low by month (°F)", "echarts_timeseries_bar", LOC, {
-        "x_axis": "month_label", "metrics": [m("AVG(tmax_avg_f)", "avg high"), m("AVG(tmin_avg_f)", "avg low")],
+        "x_axis": "month_name", "metrics": [m("AVG(tmax_avg_f)", "avg high"), m("AVG(tmin_avg_f)", "avg low")],
         "adhoc_filters": [f("temp_days >= 25")], "x_axis_sort_asc": True, "show_legend": True, "y_axis_format": ".1f",
         "show_value": True, "row_limit": 100}),
     "rainbox": chart("Station: monthly rainfall across the years (in)", "box_plot", LOC, {
-        "groupby": ["month_label"], "columns": ["year"], "metrics": [m("SUM(prcp_in)", "precipitation")],
+        "groupby": ["month_name"], "columns": ["year"], "metrics": [m("SUM(prcp_in)", "precipitation")],
         "adhoc_filters": [f("prcp_days >= 25")], "whiskerOptions": "Tukey", "number_format": ".2f", "x_ticks_layout": "auto"}),
     "prcp": chart("Station: precipitation and snowfall per year (in)", "echarts_timeseries_bar", LOC, {
         **LTS, "metrics": [m("SUM(prcp_in)", "precipitation"), m("SUM(snow_in)", "snowfall")], "y_axis_format": ".0f"}),
     "mheat": chart("Station: mean temperature by month and decade (°F)", "heatmap_v2", LOC, {
-        "x_axis": "month", "groupby": "decade", "metric": m("AVG(tavg_f)", "°F"), "adhoc_filters": [f("temp_days >= 25")],
+        # decades across, months down (Jan at the top); the heatmap formats a date column with x_axis_time_format on
+        # either axis, so the dated month reads "Jan" .. "Dec" here too
+        "x_axis": "decade", "groupby": "month_of_year", "x_axis_time_format": "%b", "time_grain_sqla": None,
+        "metric": m("AVG(tavg_f)", "°F"), "adhoc_filters": [f("temp_days >= 25")],
         "linear_color_scheme": "blue_yellow_red", "show_legend": True, "show_values": True, "show_percentage": False, "normalize_across": "heatmap",
         "y_axis_format": ".0f", "sort_x_axis": "alpha_asc", "sort_y_axis": "alpha_desc"}),
 }
