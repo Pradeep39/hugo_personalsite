@@ -229,7 +229,11 @@ SELECT v.*, 'US-' || v.state AS iso,
        format('%.0f °F', normal_high_f) AS c_normal_high, format('%.0f%%', high_beats_pct) AS c_beats,
        coalesce(CAST(last_year_this_warm AS varchar), 'never: a record') AS c_last_warm,
        format('%.2f in', precip_today_in) AS c_precip, date_format(obs_date, '%W, %M %e') AS c_date,
-       format('%d years since %d', years_of_highs, first_year) AS c_history
+       format('%d years since %d', years_of_highs, first_year) AS c_history,
+       -- the record watch's top 10 by rank, so its tables can ask for more rows than they show (a table that gets
+       -- exactly its row limit shows Superset's "row limit reached" warning)
+       row_number() OVER (ORDER BY record_high_f - today_high_f) AS watch_hi_rank,
+       row_number() OVER (ORDER BY today_low_f - record_low_f) AS watch_lo_rank
 FROM lake.noaa_gold.today_vs_history v
 {"WHERE true " + picked_station("v.station_id") if station_default else ""}"""
 
@@ -541,12 +545,12 @@ us = {   # the whole country: outside the State and Station filters
         "all_columns": [col("station_label", "Station"), col("round(today_high_f, 1)", "Today's high °F"),
                         col("round(record_high_f, 1)", "Record °F"), col("record_high_year", "Set in"),
                         col("round(below_record_high_f, 1)", "Margin °F")],
-        "order_by_cols": [json.dumps(["below_record_high_f", True])], "row_limit": 10}),
+        "adhoc_filters": [f("watch_hi_rank <= 10")], "order_by_cols": [json.dumps(["below_record_high_f", True])], "row_limit": 20}),
     "watch_lo": chart("Today: closest to a record low", "table", TVS, {**T_RAW,
         "all_columns": [col("station_label", "Station"), col("round(today_low_f, 1)", "Today's low °F"),
                         col("round(record_low_f, 1)", "Record °F"), col("record_low_year", "Set in"),
                         col("round(above_record_low_f, 1)", "Margin °F")],
-        "order_by_cols": [json.dumps(["above_record_low_f", True])], "row_limit": 10}),
+        "adhoc_filters": [f("watch_lo_rank <= 10")], "order_by_cols": [json.dumps(["above_record_low_f", True])], "row_limit": 20}),
 }
 
 
