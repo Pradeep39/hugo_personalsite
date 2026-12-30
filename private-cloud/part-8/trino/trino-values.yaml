@@ -115,7 +115,9 @@ catalogs:
     iceberg.rest-catalog.warehouse=lakehouse
     iceberg.rest-catalog.security=SIGV4
     iceberg.rest-catalog.signing-name=s3
-    iceberg.rest-catalog.view-endpoints-enabled=true
+    # off since 2026-12-30: no Iceberg views left (central_park_daily became a gold table), and with them on every
+    # query asked RustFS's catalog for a view before the table, one more ~75 ms round trip per table
+    iceberg.rest-catalog.view-endpoints-enabled=false
     fs.native-s3.enabled=true
     s3.endpoint=http://rustfs-svc.rustfs.svc:9000
     s3.region=us-east-1

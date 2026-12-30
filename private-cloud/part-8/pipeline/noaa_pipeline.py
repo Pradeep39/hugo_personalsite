@@ -16,6 +16,7 @@
           noaa_gold.zip_station        every US ZIP code (Census ZCTA centroid) with its nearest station still reporting
           noaa_gold.dim_lower48        the contiguous US as one WKT polygon (lower48.py), for "is this location in it?"
           noaa_gold.station_lookup     dim_station in one unpartitioned file, for the dashboards' per-query station lookups
+          noaa_gold.central_park_daily New York Central Park, one row per day (Part 3's view, a table since 2026-12-30)
 
 MODE=backfill    bronze from the full HCN archive (all years), then by_year for the current year, then silver + gold
 MODE=incremental bronze: replace the current year from NOAA's by_year file; silver: replace the current decade; gold
@@ -313,7 +314,17 @@ ensure("noaa_gold.station_lookup", """station_id STRING, name STRING, state STRI
        longitude DOUBLE, elevation_m DOUBLE, first_year INT, last_year INT, days_of_record BIGINT""", None)
 replace_all(spark.table("lake.noaa_gold.dim_station").coalesce(1), "noaa_gold.station_lookup")
 
+# New York Central Park, one row per day: Part 3's question set and the Central Park dashboard. An Iceberg view on
+# silver until 2026-12-30; a small table now (one file), so Trino needs no view lookups at all and can turn its REST
+# view endpoints off (each lookup was one more round trip to RustFS's catalog on every query).
+central_park = daily.where(F.col("station_id") == "USW00094728").select(
+    "obs_date", "year", "month", "day", F.col("tmax_f").alias("tmax"), F.col("tmin_f").alias("tmin"),
+    "prcp_in", "snow_in")
+ensure("noaa_gold.central_park_daily", """obs_date DATE, year INT, month INT, day INT, tmax DOUBLE, tmin DOUBLE,
+       prcp_in DOUBLE, snow_in DOUBLE""", None)
+replace_all(central_park.coalesce(1), "noaa_gold.central_park_daily")
+
 for t in [BRONZE, SILVER, "noaa_gold.dim_station", "noaa_gold.station_monthly", "noaa_gold.state_annual",
-          "noaa_gold.daily_by_calendar_day", "noaa_gold.station_monthly_cube", "noaa_gold.station_records", "noaa_gold.zip_station"]:
+          "noaa_gold.daily_by_calendar_day", "noaa_gold.station_monthly_cube", "noaa_gold.station_records", "noaa_gold.zip_station", "noaa_gold.central_park_daily"]:
     print(t, spark.table(f"lake.{t}").count())
 spark.stop()

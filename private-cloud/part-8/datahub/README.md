@@ -62,7 +62,8 @@ spark.datahub.metadata.dataset.materialize: "true"          # the raw S3 files b
 
 By default the listener merges a whole Spark application into one job with every input and every output. The
 pipeline reads back the tables it writes, so each table then appeared upstream of itself. With one job per write,
-DataHub walks from a Trino view back through the layers to the raw files:
+DataHub walks from a Trino view back through the layers to the raw files (as it was until 2026-12-30;
+`central_park_daily` is a gold table now, so its lineage starts at the pipeline's Spark job instead):
 
 ```
 view       trino      lake.noaa_gold.central_park_daily

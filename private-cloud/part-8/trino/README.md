@@ -4,8 +4,7 @@ Trino 484 (chart 1.45.0) in namespace `lakehouse`, on the same Iceberg catalog t
 built-in REST catalog), scaled by [KEDA](https://keda.sh) and admitted by Kueue.
 
 ```sh
-./install.sh            # everything, once (Kueue queues, KEDA, Trino, the gold view, Part 3's five questions)
-./install.sh views      # (re)create the gold view noaa_gold.central_park_daily
+./install.sh            # everything, once (Kueue queues, KEDA, Trino, Part 3's five questions)
 ./install.sh check      # Part 3's five questions about Central Park
 ```
 

@@ -2,11 +2,11 @@
 # install.sh [install|views|check]: Trino on the lakehouse's Iceberg catalog, scaled by KEDA, admitted by Kueue.
 #
 #   install  (default) everything below, in order; safe to re-run (helm upgrade --install, kubectl apply)
-#   views    (re)create the gold view noaa_gold.central_park_daily
+#   views    nothing since 2026-12-30: noaa_gold.central_park_daily is a gold table now (pipeline/noaa_pipeline.py)
 #   check    Part 3's five questions about Central Park (10 to 30 seconds; at night the first query starts workers)
 #
 # Needs kubectl and helm pointed at the cluster, Kueue (Part 5), and from Part 7: namespace lakehouse with the Secret
-# lakehouse-s3 (the catalog key) and the pipeline's silver table (for the view). Nothing here prints a credential.
+# lakehouse-s3 (the catalog key) and the pipeline's gold tables. Nothing here prints a credential.
 set -eu
 cd "$(dirname "$0")"
 NS=lakehouse
@@ -29,13 +29,14 @@ install() {
   helm upgrade --install trino trino/trino --version 1.45.0 -n $NS -f trino-values.yaml --wait --timeout 15m
   kubectl -n $NS rollout status deploy/trino-coordinator --timeout=10m
 
-  views
   check
 }
 
 views() {
-  step "the gold view noaa_gold.central_park_daily"
-  trino < 10-view-central-park.sql
+  # Part 3's Central Park view became a gold table on 2026-12-30 (built by the pipeline), and the catalog's view
+  # endpoints are off (trino-values.yaml), so there is no view to create. 10-view-central-park.sql is kept for
+  # the record.
+  step "no views: noaa_gold.central_park_daily is a gold table built by pipeline/noaa_pipeline.py"
 }
 
 check() {

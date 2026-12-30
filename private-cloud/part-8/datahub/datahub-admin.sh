@@ -69,7 +69,8 @@ govern() {
   echo "-- Iceberg views: into their namespace's container"
   ingest() { curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" -H 'content-type: application/json' \
     -X POST "$GMS/aspects?action=ingestProposal" -d "$1"; }
-  for view in noaa_gold.central_park_daily; do
+  VIEWS=""   # none since 2026-12-30 (noaa_gold.central_park_daily became a gold table); add any new Iceberg view here
+  for view in $VIEWS; do
     ns=${view%%.*}
     c=$(search "$ns" '["CONTAINER"]' | while read -r u; do
           GQ "$(jq -nc --arg u "$u" '{query:"query($u:String!){ container(urn:$u){ urn platform{name} properties{name} } }", variables:{u:$u}}')" |
