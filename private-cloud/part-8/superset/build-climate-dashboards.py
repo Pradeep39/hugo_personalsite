@@ -299,12 +299,31 @@ def f(expr):
 def chart(name, viz, ds, params):
     params = {"datasource": f"{ds}__table", "viz_type": viz, "adhoc_filters": [], "row_limit": 10000, **params}
     body = {"slice_name": name, "viz_type": viz, "datasource_id": ds, "datasource_type": "table", "params": json.dumps(params)}
-    cid = find("chart", "slice_name", name)
+    cid = find("chart", "slice_name", name) or chart_in_db(name)
     if cid:
         ok(S.put(f"{B}/chart/{cid}", json=body))
     else:
         cid = ok(S.post(f"{B}/chart/", json=body)).json()["id"]
     return cid
+
+
+def chart_in_db(name):
+    """The chart's id straight from Superset's metadata database: a second look before creating one. On 2026-12-29 a
+    run right after a Superset restart got no results from the chart API's name lookup and created a copy of 18
+    charts, which then showed up below the dashboards (Superset lists attached charts missing from the layout)."""
+    with _app.app_context():
+        from superset import db
+        from superset.models.slice import Slice
+        s = db.session.query(Slice).filter_by(slice_name=name).order_by(Slice.id.desc()).first()
+        return s.id if s else None
+
+
+def rename(old, new):
+    """Rename a chart in place (keeps its id, so the dashboard layout and any links stay); returns the new name."""
+    cid = find("chart", "slice_name", old) or chart_in_db(old)
+    if cid and not (find("chart", "slice_name", new) or chart_in_db(new)):
+        ok(S.put(f"{B}/chart/{cid}", json={"slice_name": new}))
+    return new
 
 
 TS = {"x_axis": "year_start", "time_grain_sqla": "P1Y", "show_legend": True, "rich_tooltip": True, "y_axis_format": ".1f"}
@@ -323,10 +342,6 @@ nat = {
     "big_n": chart("US: stations", "big_number_total", NAT, {
         "metric": m("MAX(stations)", "stations"), "adhoc_filters": [CONTIG], "subheader": "HCN stations reporting in a single state-year, at most",
         "y_axis_format": ",d"}),
-    "trend": chart("US: yearly temperature anomaly with 10-year trend", "echarts_timeseries_line", NAT, {
-        **TS, "metrics": [m("AVG(tavg_anomaly_f)", "anomaly (°F)")], "adhoc_filters": [CONTIG],
-        "rolling_type": "mean", "rolling_periods": 10, "min_periods": 5, "markerEnabled": False, "area": True,
-        "y_axis_title": "°F vs 1991-2020", "y_axis_title_position": "Left", "color_scheme": "supersetColors"}),
     "trend_early": chart("US: yearly temperature vs 1901-1930 with 10-year trend", "echarts_timeseries_line", NAT, {
         **TS, "metrics": [m("AVG(tavg_vs_early_f)", "vs 1901-1930 (°F)")], "adhoc_filters": [CONTIG],
         "rolling_type": "mean", "rolling_periods": 10, "min_periods": 5, "markerEnabled": False, "area": True,
@@ -335,8 +350,10 @@ nat = {
         "select_country": "usa", "entity": "iso", "metric": m("AVG(tavg_anomaly_f)", "°F vs 1991-2020"),
         "adhoc_filters": [f("year BETWEEN 2015 AND 2025")], "linear_color_scheme": "oranges", "number_format": "+.2f"}),   # every state is above normal: one-sided, light to dark
     # blue below normal, red above, centred on 0 (pale yellow = normal); the few colder cells clip at -3
-    "heat": chart("US: anomaly by state and decade", "heatmap_v2", NAT, {
-        "x_axis": "decade", "groupby": "state", "metric": m("AVG(tavg_anomaly_f)", "°F"),
+    "heat": chart(rename("US: anomaly by state and decade",
+                         "US: each state's decades, warmer (red) or colder (blue) than its 1991-2020 average (°F)"),
+                  "heatmap_v2", NAT, {
+        "x_axis": "decade", "groupby": "state", "metric": m("AVG(tavg_anomaly_f)", "°F vs 1991-2020"), "show_percentage": False,
         "adhoc_filters": [CONTIG], "linear_color_scheme": "blue_yellow_red", "show_legend": True, "show_values": False,
         "normalize_across": "heatmap", "value_bounds": [-3, 3], "y_axis_format": "+.1f", "sort_x_axis": "alpha_asc", "sort_y_axis": "alpha_asc"}),
     "hot": chart("US: days at or above 90 °F per station, by decade", "echarts_timeseries_bar", NAT, {
@@ -373,7 +390,7 @@ loc = {
         "row_limit": 100, "row_limit_b": 100}),
     "strip": chart("Station: the year in colour, average °F by month", "heatmap_v2", LOC, {
         "x_axis": "month_label", "groupby": "station_name", "metric": m("AVG(tavg_f)", "°F"), "adhoc_filters": [f("temp_days >= 25")],
-        "linear_color_scheme": "blue_white_yellow", "show_legend": False, "show_values": True, "normalize_across": "heatmap",
+        "linear_color_scheme": "blue_white_yellow", "show_legend": False, "show_values": True, "show_percentage": False, "normalize_across": "heatmap",
         "y_axis_format": ".1f", "sort_x_axis": "alpha_asc", "xscale_interval": 1, "left_margin": 0, "bottom_margin": "auto"}),
     "highlow": chart("Station: average high and low by month (°F)", "echarts_timeseries_bar", LOC, {
         "x_axis": "month_label", "metrics": [m("AVG(tmax_avg_f)", "avg high"), m("AVG(tmin_avg_f)", "avg low")],
@@ -386,7 +403,7 @@ loc = {
         **LTS, "metrics": [m("SUM(prcp_in)", "precipitation"), m("SUM(snow_in)", "snowfall")], "y_axis_format": ".0f"}),
     "mheat": chart("Station: mean temperature by month and decade (°F)", "heatmap_v2", LOC, {
         "x_axis": "month", "groupby": "decade", "metric": m("AVG(tavg_f)", "°F"), "adhoc_filters": [f("temp_days >= 25")],
-        "linear_color_scheme": "blue_yellow_red", "show_legend": True, "show_values": True, "normalize_across": "heatmap",
+        "linear_color_scheme": "blue_yellow_red", "show_legend": True, "show_values": True, "show_percentage": False, "normalize_across": "heatmap",
         "y_axis_format": ".0f", "sort_x_axis": "alpha_asc", "sort_y_axis": "alpha_desc"}),
 }
 
@@ -543,7 +560,6 @@ def dashboard(title, slug, rows, filters=(), old_slug=None, colors=None, cross_f
 
 d1 = dashboard("US climate since 1895", "us-climate", [
     [(nat["big_diff"], 3, 30), (nat["big_now"], 3, 30), (nat["big_early"], 3, 30), (nat["big_n"], 3, 30)],
-    [(nat["trend"], 12, 55)],
     [(nat["trend_early"], 12, 55)],
     [(nat["map"], 6, 70), (nat["heat"], 6, 70)],
     [(nat["hot"], 12, 45)],
@@ -594,7 +610,8 @@ d3 = dashboard("Today in weather history", "today", [
 ], old_slug="on-this-day", colors=dict(BANDS), cross_filter_scope={us["map"]: STATION})
 
 # the charts the redesigns replaced
-for name in ["Today: high vs normal by state (°F)", "Today: station", "Today: the station", "Today: temperature now (°F)", "Today: high (°F)",
+for name in ["US: yearly temperature anomaly with 10-year trend",   # the 1901-1930 trend is the same curve, shifted
+             "Today: high vs normal by state (°F)", "Today: station", "Today: the station", "Today: temperature now (°F)", "Today: high (°F)",
              "Today: high vs normal (°F)", "Today: beats past years (%)", "Today: last this warm", "Today: precipitation (in)","Right now: temperature (°F)", "Right now: today's high (°F)", "Right now: today's low (°F)",
              "Right now: precipitation today (in)", "Right now: source", "On this day: hottest high (°F)",
              "On this day: coldest low (°F)", "On this day: wettest (in)", "On this day: snowiest (in)",
