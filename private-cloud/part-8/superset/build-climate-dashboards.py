@@ -380,7 +380,9 @@ def f(expr):
 def chart(name, viz, ds, params):
     params = {"datasource": f"{ds}__table", "viz_type": viz, "adhoc_filters": [], "row_limit": 10000, **params}
     body = {"slice_name": name, "viz_type": viz, "datasource_id": ds, "datasource_type": "table", "params": json.dumps(params)}
-    cid = find("chart", "slice_name", name) or chart_in_db(name)
+    # the database first: it can tell which of two same-named charts is on a dashboard (a "Save as" in Superset
+    # leaves the original behind under the same name)
+    cid = chart_in_db(name) or find("chart", "slice_name", name)
     if cid:
         ok(S.put(f"{B}/chart/{cid}", json=body))
     else:
@@ -395,8 +397,10 @@ def chart_in_db(name):
     with _app.app_context():
         from superset import db
         from superset.models.slice import Slice
-        s = db.session.query(Slice).filter_by(slice_name=name).order_by(Slice.id.desc()).first()
-        return s.id if s else None
+        found = db.session.query(Slice).filter_by(slice_name=name).order_by(Slice.id.desc()).all()
+        on_a_dashboard = [s for s in found if s.dashboards]
+        best = on_a_dashboard or found
+        return best[0].id if best else None
 
 
 def rename(old, new):
@@ -491,9 +495,10 @@ loc = {
 }
 
 
-# Esri's World Light Gray Canvas: no key, few labels, so the coloured stations stand out (its server is added to the
-# CSP in superset-values.yaml). Before: OpenStreetMap; CARTO now answers keyless sites with "API KEY REQUIRED".
-BASE_MAP = "tile://https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}"
+# OpenStreetMap's standard tiles (the user's choice, 2026-12-30: street and place names for finding your way; Superset's
+# default CSP allows tile.openstreetmap.org). Before: Esri's World Light Gray Canvas (its server is still in the CSP in
+# superset-values.yaml); CARTO answers keyless sites with "API KEY REQUIRED".
+BASE_MAP = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 T_RAW = {"query_mode": "raw", "include_search": False, "show_cell_bars": False}   # no in-cell bars: years aren't amounts
 BIG = "big_number_total"
 station = {   # follow a click on the station map (Central Park until then)
@@ -687,7 +692,7 @@ NOTE = ("##### About this page\n"
         "**click a station on the map above** to make the top of the page and the station history about "
         "that one instead (click it again to clear). Normal means the 1991-2020 average for this date; in the record "
         "watch, the margin is how far today is from the record (negative: a new record). Updated every four hours. "
-        "Map tiles &copy; Esri, HERE, Garmin, &copy; [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.")
+        "Map tiles and data &copy; [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.")
 STATION = [station[k] for k in station]
 HERO_CSS = (f"#chart-id-{station['hero']} th {{ font-size: 0 !important; line-height: 0 !important; padding: 0 !important; "
             f"border: 0 !important; height: 0 !important; }}\n"
@@ -695,9 +700,9 @@ HERO_CSS = (f"#chart-id-{station['hero']} th {{ font-size: 0 !important; line-he
             f"#chart-id-{station['hero']} td {{ pointer-events: none; border: 0 !important; padding-left: 0 !important; }}\n")
 d3 = dashboard("Today in weather history", "today", [
     # first: the station (nearest to the visitor, the one clicked on the US map, or Central Park) and where it is
-    [(station["hero"], 7, 48), (station["pins"], 5, 48)],
+    [(station["hero"], 7, 48), (station["pins"], 5, 50)],
     # second: every station, coloured by today's high vs normal; a click makes the page about that station
-    [(us["map"], 12, 96)],
+    [(us["map"], 12, 50)],
     "Today at the station: its history for this date",
     [(station["records"], 4, 56), (station["years"], 8, 56)],
     [(station["decades"], 12, 42)],
