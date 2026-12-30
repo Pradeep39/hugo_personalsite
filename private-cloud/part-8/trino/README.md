@@ -47,9 +47,18 @@ takes the highest worker count any of its triggers asks for:
 |---|---|
 | (always) `minReplicaCount: 1` | 1, so a query never waits for a worker to start (2026-12-30; Superset asks for 1 worker per query) |
 | `cron`, 7 am to 11 pm Central | 10, for the public dashboards (Kueue's `trino` queue fits 8, and workers 9 and 10 borrow the lakehouse queue's idle quota) |
-| `metrics-api`: `ClusterSizeMonitor_RequiredWorkers` | 1 as soon as a query waits for a worker |
-| `metrics-api`: `QueryManager_RunningQueries` | 1 per 2 running queries |
-| `metrics-api`: `QueryManager_QueuedQueries` | 1 per queued query |
+| `metrics-api`: `ClusterSizeMonitor_RequiredWorkers` (target 1) | more workers while a query waits for a worker |
+| `metrics-api`: `QueryManager_RunningQueries` (target 2) | more workers while more than 2 queries run |
+| `metrics-api`: `QueryManager_QueuedQueries` (target 1) | more workers while a query is queued |
+
+The three `metrics-api` triggers use `metricType: Value`, so the Horizontal Pod Autoscaler sizes the workers in
+proportion to the workers already running, not to the load: every 15 s it asks for
+`ceil(current workers x metric / target)` (ignoring ratios within 10% of 1). More workers don't lower the number of
+running or queued queries, so sustained load above the target keeps multiplying the count: with 3 queries running
+the whole time, 1 -> 2 -> 3 -> 5 -> 8 -> 10 (`maxReplicaCount`) in about a minute. Exactly 2 running queries keeps the
+count where it is. Short dashboard queries (1-5 s, sampled every 10 s) rarely sustain it; a burst of visitors or a
+long SQL Lab query at night does. (`metricType: AverageValue` would instead give `ceil(metric / target)` workers:
+2 for 3 running queries.) KEDA takes the highest count any trigger asks for; by day the cron trigger's 10 wins.
 
 `cooldownPeriod: 300`: five minutes after the last active trigger the workers go back to one (between 8 and 1, the
 Horizontal Pod Autoscaler steps down by its own 5-minute window). Trino's `/metrics` wants a user name even without

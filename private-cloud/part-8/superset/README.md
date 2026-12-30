@@ -35,6 +35,19 @@ API get the admin password on stdin.
 - **Required workers.** Trino runs each of Superset's queries once 1 worker is up, and KEDA always keeps one
   ([`../trino/`](../trino/)); the daytime schedule adds the rest. Until 2026-12-30 it waited for all 8, which cost a
   night-time visitor about 37 s.
+- **Web pods on the GPU node, 2 to 4.** The web server is one Python process per pod and was the bottleneck under
+  concurrent dashboard loads (8 simultaneous uncached loads: ~52 s with one pod on a Pi). Since 2026-12-30 the web pods
+  run on the GPU node's CPUs, admitted by Kueue like Trino's workers (`kueue-superset.yaml`: queue `superset`, flavor
+  `4090`, 2 pods nominal, pods 3 and 4 borrowed from the lakehouse cohort), and KEDA scales them on CPU
+  (`superset-keda.yaml`, needs metrics-server: `../keda/metrics-server.yaml`). Measured with Trino at 4 workers: 8 simultaneous loads
+  ~33 s with 2 pods; 4 pods gave no more, because Trino's coordinator (on a Pi) becomes the limit. The Celery worker
+  stays on worker05 next to Postgres; metadata round trips from the GPU node take ~1 ms.
+
+  ```sh
+  kubectl apply -f ../keda/metrics-server.yaml -f kueue-superset.yaml
+  ./install.sh                     # the chart, with the web pods' Kueue labels
+  kubectl apply -f superset-keda.yaml
+  ```
 - **The public dashboards have two locks**, either enough on its own: the gateway routes only the paths the dashboards
   need ([`../gateway/public-dashboards.yaml`](../gateway/public-dashboards.yaml), chart data rate limited), and the
   Public role can read nothing else. `ALLOW_ADHOC_SUBQUERY` stays off.

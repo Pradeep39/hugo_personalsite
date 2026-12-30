@@ -13,17 +13,6 @@ database:
 cache:
   host: valkey.lakehouse.svc
   port: 6379
-affinity:
-  podAffinity:
-    # next to its metadata PostgreSQL (and Valkey): every chart request makes dozens of small metadata queries, and
-    # from the GPU node (Wi-Fi) each round trip took ~64 ms, about 5 s of every chart (2026-12-18). On the same Pi
-    # it is well under a millisecond. Trino stays on the GPU node; Superset only waits for it.
-    preferredDuringSchedulingIgnoredDuringExecution:
-    - weight: 100
-      podAffinityTerm:
-        topologyKey: kubernetes.io/hostname
-        labelSelector:
-          matchLabels: {app: postgres}
 bootstrapScript: |
   #!/bin/bash
   uv pip install --quiet psycopg2-binary trino authlib || pip install --quiet psycopg2-binary trino authlib
@@ -107,10 +96,28 @@ configOverrides:
     for _d in ("connect-src", "img-src"):
         TALISMAN_CONFIG["content_security_policy"][_d] = list(TALISMAN_CONFIG["content_security_policy"].get(_d, [])) + ["https://server.arcgisonline.com"]
 supersetNode:
+  # The web pods run on the GPU node's CPUs (since 2026-12-30): KEDA scales them 2..4 on CPU (superset-keda.yaml), and
+  # Kueue admits each pod like Trino's workers (kueue-superset.yaml: the 4090 flavor pins it to hpomen45l). One pod is
+  # one Python process (20 threads), so it uses about one core: a 1 CPU request. Its metadata round trips to Postgres
+  # on worker05 take ~1 ms from the wired GPU node (measured 2026-12-30; the 64 ms of 2026-12-18 was the node's Wi-Fi).
+  replicas:
+    enabled: false        # KEDA owns the count; helm must not reset it
+  podLabels:
+    kueue.x-k8s.io/queue-name: superset
+    kueue.x-k8s.io/priority-class: interactive
   resources:              # 1.5Gi was OOMKilled 2026-12-18 (public dashboard + an admin script in the same pod)
-    requests: {cpu: 200m, memory: 1Gi}
+    requests: {cpu: "1", memory: 1Gi}
     limits: {memory: 2560Mi}
 supersetWorker:
+  # next to its metadata PostgreSQL and Valkey on worker05, outside Kueue
+  affinity:
+    podAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 100
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels: {app: postgres}
   # Celery defaults to one process per CPU: 32 on the GPU node, which overruns the memory limit
   command:
     - "/bin/sh"

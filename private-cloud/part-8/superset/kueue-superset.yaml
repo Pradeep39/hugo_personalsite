@@ -1,0 +1,33 @@
+# Superset's web pods on the GPU node's CPUs, admitted by Kueue like Trino's workers (Pod integration: each pod is a
+# workload; the 4090 flavor pins it to hpomen45l and tolerates the node's soft taint). KEDA scales the web Deployment
+# 2..4 on CPU (superset-keda.yaml). Each pod asks for 1 CPU / 1 GiB: Superset's web server is one Python process
+# (20 threads), so a pod can use about one core.
+#   nominal: 2 pods (2 CPU / 2 GiB), always admitted;
+#   pods 3 and 4 borrow idle quota in the lakehouse cohort (Spark's 4090 quota), reclaimed when Spark needs it.
+# The Celery worker stays on worker05 next to Postgres (supersetWorker.affinity), outside Kueue. (2026-12-30)
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata: {name: superset}
+spec:
+  cohortName: lakehouse
+  namespaceSelector:
+    matchLabels: {kubernetes.io/metadata.name: lakehouse}
+  queueingStrategy: BestEffortFIFO
+  preemption:
+    reclaimWithinCohort: Any
+    borrowWithinCohort: {policy: Never}
+    withinClusterQueue: LowerPriority
+  flavorFungibility: {whenCanBorrow: MayStopSearch, whenCanPreempt: TryNextFlavor}
+  resourceGroups:
+  - coveredResources: [cpu, memory]
+    flavors:
+    - name: "4090"
+      resources:
+      - {name: cpu, nominalQuota: "2"}
+      - {name: memory, nominalQuota: 2Gi}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata: {name: superset, namespace: lakehouse}
+spec:
+  clusterQueue: superset
