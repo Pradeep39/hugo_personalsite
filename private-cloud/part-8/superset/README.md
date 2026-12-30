@@ -42,6 +42,17 @@ API get the admin password on stdin.
   `noaa_gold.daily_by_calendar_day`, the daily rows partitioned by month and day, and `noaa_gold.today_weather`,
   today's reading per station, from NOAA or else from [Open-Meteo](https://open-meteo.com) every four hours
   (`30-today-weather.yaml`).
+- **Weather by location** reads its own gold tables ([`../pipeline/`](../pipeline/)): the charts
+  `noaa_gold.station_monthly_cube` (station_monthly with the station columns joined in, partitioned by state), the
+  record cards `noaa_gold.station_records`. The station is the ZIP code typed in the filter (`noaa_gold.zip_station`,
+  Census ZIP centroids to the nearest station still reporting), else the visitor's location (`?lat=&lon=`, set by the
+  `/today`, `/weather-by-location` and `/locate` pages after the browser asks), else Central Park; a location outside
+  the contiguous US (`noaa_gold.dim_lower48`, the Census outline) gets Central Park too. Today in weather history uses
+  the same location default until a station is clicked.
+- **Temperature colours.** `superset-values.yaml` adds `blue_yellow_red` (below normal blue, above red, centred on pale
+  yellow) because the built-in `red_yellow_blue` paints the lowest value red. *US climate since 1895* sets no
+  dashboard-wide colour scheme: Superset hands it to every chart, and the legacy state map then colours states by
+  category instead of by value.
 
 ## Before you run it
 
@@ -71,6 +82,14 @@ The script's steps one at a time, for example to rebuild only the dashboards fro
 kubectl -n lakehouse exec -i deploy/superset-worker -c superset -- env SUPERSET_API=http://superset:8088/api/v1 \
   python - < build-climate-dashboards.py
 kubectl -n lakehouse exec -i deploy/superset -c superset -- python - < public-role.py
+```
+
+The SQL Lab saved queries behind the Part 8 post's coldest and hottest month (February 1934 and 1936, July 1936),
+optional, safe to re-run:
+
+```sh
+{ printf 'PW = "%s"\n' "$(kubectl -n lakehouse get secret superset-app -o jsonpath='{.data.admin-password}' | base64 -d)"; \
+  cat saved-queries-coldest-month.py; } | kubectl -n lakehouse exec -i deploy/superset -c superset -- python -
 ```
 
 `bootstrap-dashboard.py` is for a fresh install only: once the Public role exists, its lookups by name run as the
