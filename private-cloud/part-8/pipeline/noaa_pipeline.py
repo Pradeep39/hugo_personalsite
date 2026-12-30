@@ -22,6 +22,12 @@ MODE=backfill    bronze from the full HCN archive (all years), then by_year for 
 MODE=incremental bronze: replace the current year from NOAA's by_year file; silver: replace the current decade; gold
                  Skips everything when the landed NOAA version is already in bronze.
 MODE=gold        gold only, from the silver already there (after a change to the gold tables)
+MODE=maintenance only the retention step below (every other run ends with it too)
+
+Retention, at the end of every run: on each lake table, expire snapshots older than OLDER_THAN_DAYS (3) but keep the
+last RETAIN_LAST (3), and keep at most 10 old metadata files. The tables are overwritten daily (the today job every
+4 hours), and without expiry every old version stays in RustFS: 13.7 GiB stored for 1.1 GiB of current data
+(2026-12-30). MAINT_TABLES (comma-separated) limits it to some tables.
 """
 import os
 
@@ -72,6 +78,37 @@ def replace_partitions(df, table):
     """Replace only the partitions present in df (an Iceberg overwrite snapshot on the current one)."""
     w = df.writeTo(f"lake.{table}")
     w.append() if is_empty(table) else w.overwritePartitions()
+
+
+RETAIN_LAST = int(os.environ.get("RETAIN_LAST", "3"))
+OLDER_THAN_DAYS = float(os.environ.get("OLDER_THAN_DAYS", "3"))
+METADATA_PROPS = {"write.metadata.delete-after-commit.enabled": "true", "write.metadata.previous-versions-max": "10"}
+
+
+def maintain():
+    """Expire old snapshots (their data files are deleted once no kept snapshot references them) and cap the
+    metadata log, on every lake table or on MAINT_TABLES."""
+    import datetime as _dt
+    if os.environ.get("MAINT_TABLES"):
+        tables = [x.strip() for x in os.environ["MAINT_TABLES"].split(",") if x.strip()]
+    else:
+        tables = [f"{ns}.{r.tableName}" for ns in ("noaa_bronze", "noaa_silver", "noaa_gold")
+                  for r in spark.sql(f"SHOW TABLES IN lake.{ns}").collect()]
+    older = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=OLDER_THAN_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    for table in tables:
+        props = {r.key: r.value for r in spark.sql(f"SHOW TBLPROPERTIES lake.{table}").collect()}
+        if any(props.get(k) != v for k, v in METADATA_PROPS.items()):       # only when not set yet: each ALTER commits
+            sets = ", ".join(f"'{k}' = '{v}'" for k, v in METADATA_PROPS.items())
+            spark.sql(f"ALTER TABLE lake.{table} SET TBLPROPERTIES ({sets})")
+        r = spark.sql(f"CALL lake.system.expire_snapshots(table => '{table}', older_than => TIMESTAMP '{older}', "
+                      f"retain_last => {RETAIN_LAST})").collect()[0].asDict()
+        print("retention", table, {k: v for k, v in r.items() if v})
+
+
+if MODE == "maintenance":
+    maintain()
+    spark.stop()
+    raise SystemExit(0)
 
 
 def field(start, length, col="value"):
@@ -323,6 +360,8 @@ central_park = daily.where(F.col("station_id") == "USW00094728").select(
 ensure("noaa_gold.central_park_daily", """obs_date DATE, year INT, month INT, day INT, tmax DOUBLE, tmin DOUBLE,
        prcp_in DOUBLE, snow_in DOUBLE""", None)
 replace_all(central_park.coalesce(1), "noaa_gold.central_park_daily")
+
+maintain()
 
 for t in [BRONZE, SILVER, "noaa_gold.dim_station", "noaa_gold.station_monthly", "noaa_gold.state_annual",
           "noaa_gold.daily_by_calendar_day", "noaa_gold.station_monthly_cube", "noaa_gold.station_records", "noaa_gold.zip_station", "noaa_gold.central_park_daily"]:
