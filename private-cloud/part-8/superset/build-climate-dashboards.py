@@ -134,7 +134,14 @@ SELECT c.*, CAST(NULL AS varchar) AS zip,
        rpad('', c.month - 1, U&'\\200B') || date_format(c.month_start, '%b') AS month_name,
        -- the heatmaps sort their axis ignoring those invisible characters: they get the month as a date in a dummy
        -- year instead, shown as "%b" (dates sort in calendar order)
-       date_add('month', c.month - 1, DATE '2000-01-01') AS month_of_year
+       date_add('month', c.month - 1, DATE '2000-01-01') AS month_of_year,
+       -- the month against this station's own 1901-1930 average for that calendar month (the user's choice, like the
+       -- US climate charts); only with at least 10 years of that month in 1901-1930, else NULL (about a third of the
+       -- active stations start later). Trino drops the window when a chart doesn't use the column.
+       CASE WHEN count(CASE WHEN c.year BETWEEN 1901 AND 1930 THEN c.tavg_anomaly_f END)
+                 OVER (PARTITION BY c.station_id, c.month) >= 10
+            THEN round(c.tavg_anomaly_f - avg(CASE WHEN c.year BETWEEN 1901 AND 1930 THEN c.tavg_anomaly_f END)
+                 OVER (PARTITION BY c.station_id, c.month), 2) END AS tavg_vs_early_f
 FROM lake.noaa_gold.station_monthly_cube c
 JOIN """ + PICK + """ ON c.state = p.state AND c.station_id = p.station_id""", "month_start")
 # The rainfall box plot's outliers with their year (the box plot itself only reports their values: Superset's boxplot
@@ -511,8 +518,10 @@ loc = {
     "temps": chart("Station: yearly mean high, mean and low (°F)", "echarts_timeseries_line", LOC, {
         **LTS, "metrics": [m("AVG(tmax_avg_f)", "mean high"), m("AVG(tavg_f)", "mean"), m("AVG(tmin_avg_f)", "mean low")],
         "adhoc_filters": [f("temp_days >= 25")], "markerEnabled": False, "y_axis_title": "°F", "y_axis_title_position": "Left"}),
-    "anom": chart("Station: yearly anomaly vs 1991-2020 (°F)", "echarts_timeseries_bar", LOC, {
-        **LTS, "metrics": [m("AVG(tavg_anomaly_f)", "anomaly")], "show_legend": False, "y_axis_format": "+.1f"}),
+    # each year against the station's own 1901-1930 average (No results for a station whose record starts too late)
+    "anom": chart(rename("Station: yearly anomaly vs 1991-2020 (°F)", "Station: yearly temperature vs 1901-1930 (°F)"),
+                  "echarts_timeseries_bar", LOC, {
+        **LTS, "metrics": [m("AVG(tavg_vs_early_f)", "vs 1901-1930 (°F)")], "show_legend": False, "y_axis_format": "+.1f"}),
     "monthly": chart("Station: average monthly temperature (°F) and snowfall (in)", "mixed_timeseries", LOC, {
         "x_axis": "month_name", "metrics": [m("AVG(tavg_f)", "avg temperature")], "metrics_b": [m("AVG(snow_in)", "avg snowfall")],
         "adhoc_filters": [f("temp_days >= 25")], "adhoc_filters_b": [],
