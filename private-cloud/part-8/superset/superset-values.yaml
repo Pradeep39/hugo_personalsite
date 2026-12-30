@@ -30,6 +30,9 @@ bootstrapScript: |
   if [ ! -f ~/bootstrap ]; then echo "bootstrapped" > ~/bootstrap; fi
 extraEnv:
   GUNICORN_TIMEOUT: "190"
+  # idle keep-alive connections live 75 s, longer than Envoy's 60 s upstream idle timeout, so Envoy always closes
+  # them first (gunicorn's default 2 s raced Envoy's reuse: 503 UC on page loads; envoy-gateway/manifests/51)
+  GUNICORN_KEEPALIVE: "75"
 extraEnvRaw:
 - name: SUPERSET_OIDC_CLIENT_SECRET
   valueFrom: {secretKeyRef: {name: superset-oidc, key: client-secret}}

@@ -180,8 +180,10 @@ HOUR = 1800   # the "today" datasets change every day and today_weather every 4 
 def picked_station(col):
     """SQL: `AND <col> = <the station>`: the clicked one; else the one nearest the visitor's location (?lat=&lon=, from
     the /today short link) if that is in the contiguous US; else Central Park."""
-    return ("""{% set lo = get_filters('longitude', remove_filter=True) | map(attribute='val') | map('float') | list %}"""
-            """{% set la = get_filters('latitude', remove_filter=True) | map(attribute='val') | map('float') | list %}"""
+    # Only filters with a value count as a click: a chart's own "longitude IS NOT NULL" (deck.gl's ignore-null option)
+    # has none, and as float it became (0, 0), whose nearest station is Eastport, Maine.
+    return ("""{% set lo = get_filters('longitude', remove_filter=True) | selectattr('val') | map(attribute='val') | map('float') | list %}"""
+            """{% set la = get_filters('latitude', remove_filter=True) | selectattr('val') | map(attribute='val') | map('float') | list %}"""
             """{% set lat = url_param('lat') %}{% set lon = url_param('lon') %}"""
             """{% if lo and la %}"""
             f""" AND {col} = (SELECT station_id FROM lake.noaa_gold.station_lookup ORDER BY """
@@ -248,26 +250,101 @@ CROSS JOIN UNNEST(ARRAY[
   ROW(6, 'Snowiest', record_snow_in, 'in', record_snow_year, CAST(NULL AS double))
 ]) AS r(ord, record, value, unit, year, today)""", cache_timeout=HOUR)
 
-# The station card as rows (label, value), for a plain table: one query for the whole card. (A Handlebars card
-# can't run here: Superset's CSP has no 'unsafe-eval', which Handlebars templates need, and the site is public.)
-CARD = dataset("today_station_card", f"""
-SELECT v.station_id, v.longitude, v.latitude, r.ord, r.label, r.value
-FROM ({tvs_sql(station_default=True)}) v
-CROSS JOIN UNNEST(ARRAY[
-  ROW(0, 'Station', v.station_name || ', ' || v.state_name),
-  ROW(1, 'Why this station', """ + WHY_STATION + """),
-  ROW(2, 'Temperature now', format('%.1f °F', v.temp_now_f)),
-  ROW(3, 'Today''s high', format('%.1f °F', v.today_high_f)),
-  ROW(4, 'High vs normal', format('%+.1f °F (normal %.0f °F)', v.high_vs_normal_f, v.normal_high_f)),
-  ROW(5, 'Today''s low', format('%.1f °F', v.today_low_f)),
-  ROW(6, 'Low vs normal', format('%+.1f °F (normal %.0f °F)', v.low_vs_normal_f, v.normal_low_f)),
-  ROW(7, 'Past years beaten (high)', format('%.0f%% of %d years', v.high_beats_pct, v.years_of_highs)),
-  ROW(8, 'Last year this warm', coalesce(CAST(v.last_year_this_warm AS varchar), 'never: a record today')),
-  ROW(9, 'Record high for the date', format('%.1f °F in %d', v.record_high_f, v.record_high_year)),
-  ROW(10, 'Record low for the date', format('%.1f °F in %d', v.record_low_f, v.record_low_year)),
-  ROW(11, 'Precipitation today', format('%.2f in', v.precip_today_in)),
-  ROW(12, 'Records since', CAST(v.first_year AS varchar))
-]) AS r(ord, label, value)""", cache_timeout=HOUR)
+# The station, first on the page: one HTML block (a one-cell table, like Weather by location's cards; Handlebars needs
+# 'unsafe-eval', which the public site's CSP doesn't allow): name and why this station, the temperature now, the
+# day's high and low against normal, how today ranks, and the date's records. Every piece is coalesced, so a missing
+# reading shows a dash instead of blanking the card.
+def _c(expr):
+    return f"coalesce({expr}, '–')"
+_UP = "'<span style=\"color:#B2182B\">▲</span>'"
+_DOWN = "'<span style=\"color:#2166AC\">▼</span>'"
+def _vs(diff, normal):
+    return (f"CASE WHEN {diff} IS NULL THEN '' WHEN {diff} >= 0 THEN {_UP} ELSE {_DOWN} END || "
+            + _c(f"format(' %.1f° vs normal %.0f°', abs({diff}), {normal})"))
+def _range(title, lo, lo_year, hi, hi_year, today, normal):
+    """SQL for a range bar: every past year of this date from lo (coldest) to hi (warmest), with normal as a thin tick
+    and today as a dot. Positions are percentages of the range, clamped to the bar."""
+    pct = lambda x: f"CAST(round(greatest(0, least(100, 100 * ({x} - {lo}) / nullif({hi} - {lo}, 0))), 1) AS varchar)"
+    title = title.replace("'", "''")   # a SQL string literal
+    return (f"""CASE WHEN {lo} IS NULL OR {hi} IS NULL OR {today} IS NULL THEN '' ELSE """
+            f"""'<div style="margin-top:12px"><div style="font-size:12px;opacity:0.65;margin-bottom:6px">{title}</div>'"""
+            f""" || '<div style="position:relative;height:10px;border-radius:5px;background:linear-gradient(90deg,#2166AC,#F2F2F2 50%,#B2182B)">'"""
+            f""" || coalesce('<div style="position:absolute;top:-4px;left:' || {pct(normal)} || '%;width:2px;height:18px;background:#555"></div>', '')"""
+            f""" || '<div style="position:absolute;top:-6px;left:calc(' || {pct(today)} || '% - 11px);width:22px;height:22px;border-radius:11px;background:#222;border:3px solid #fff;box-sizing:border-box"></div>'"""
+            f""" || '</div><div style="display:flex;justify-content:space-between;font-size:12px;opacity:0.8;margin-top:8px">'"""
+            f""" || '<span>' || format('%.0f° in %d', {lo}, {lo_year}) || '</span>'"""
+            f""" || '<span>today ' || format('%.0f°', {today}) || coalesce(format(' · normal %.0f°', {normal}), '') || '</span>'"""
+            f""" || '<span>' || format('%.0f° in %d', {hi}, {hi_year}) || '</span></div></div>' END""")
+HERO = dataset("today_station_hero", f"""
+WITH v AS ({tvs_sql(station_default=True)})   -- first, so its Jinja (the station picked) is set before WHY_STATION reads it
+SELECT v.station_id, v.longitude, v.latitude,
+  '<div style="line-height:1.3">'
+  || '<div style="font-size:26px;font-weight:600">' || v.station_name || ', ' || v.state_name || '</div>'
+  || '<div style="font-size:14px;opacity:0.75;margin-top:2px">' || """ + WHY_STATION + f""" || ' · '
+     || {_c("date_format(v.obs_date, '%W, %M %e')")} || '</div>'
+  || '<div style="display:flex;gap:40px;margin-top:16px;flex-wrap:wrap">'
+  -- left: the readings
+  ||   '<div style="display:flex;gap:32px;align-items:flex-end">'
+  ||     '<div><div style="font-size:12px;opacity:0.65">Now</div>'
+  ||     '<div style="font-size:56px;font-weight:600;line-height:1">' || {_c("format('%.0f°F', v.temp_now_f)")} || '</div></div>'
+  ||     '<div><div style="font-size:12px;opacity:0.65">Today''s high</div>'
+  ||     '<div style="font-size:30px;font-weight:600">' || {_c("format('%.0f°', v.today_high_f)")} || '</div>'
+  ||     '<div style="font-size:13px">' || {_vs("v.high_vs_normal_f", "v.normal_high_f")} || '</div></div>'
+  ||     '<div><div style="font-size:12px;opacity:0.65">Today''s low</div>'
+  ||     '<div style="font-size:30px;font-weight:600">' || {_c("format('%.0f°', v.today_low_f)")} || '</div>'
+  ||     '<div style="font-size:13px">' || {_vs("v.low_vs_normal_f", "v.normal_low_f")} || '</div></div>'
+  ||   '</div>'
+  -- right: today against every past year of this date
+  ||   '<div style="flex:1;min-width:300px">'
+  ||     {_range("Today's high against every past high on this date", "v.coldest_high_f", "v.coldest_high_year", "v.record_high_f", "v.record_high_year", "v.today_high_f", "v.normal_high_f")}
+  ||     {_range("Today's low against every past low on this date", "v.record_low_f", "v.record_low_year", "v.warmest_low_f", "v.warmest_low_year", "v.today_low_f", "v.normal_low_f")}
+  ||   '</div>'
+  || '</div>'
+  || '<div style="display:flex;gap:28px;flex-wrap:wrap;margin-top:18px;padding-top:12px;border-top:1px solid rgba(128,128,128,0.25);font-size:14px">'
+  ||   '<div><span style="opacity:0.65">Today''s high beats </span><b>' || {_c("format('%.0f%%', v.high_beats_pct)")} || '</b>'
+  ||   '<span style="opacity:0.65"> of ' || {_c("CAST(v.years_of_highs AS varchar)")} || ' past years</span></div>'
+  ||   '<div><span style="opacity:0.65">Last this warm: </span><b>' || coalesce(CAST(v.last_year_this_warm AS varchar), 'never (a record)') || '</b></div>'
+  ||   '<div><span style="opacity:0.65">Precipitation today: </span><b>' || {_c("format('%.2f in', v.precip_today_in)")} || '</b></div>'
+  ||   '<div><span style="opacity:0.65">Records since </span><b>' || {_c("CAST(v.first_year AS varchar)")} || '</b></div>'
+  || '</div></div>' AS hero
+FROM v""", cache_timeout=HOUR)
+
+# The two pins beside it, as GeoJSON so each has a permanent label (deck.gl's GeoJSON layer draws text for points;
+# the scatter layer only shows names on hover): the station (dark) and, when shared, the visitor's location (blue,
+# rounded to about 1 km). The GeoJSON layer sizes points in metres, so each pin is a small circle polygon sized from
+# the view (3.5% of its span) and its label an invisible point just below it; two invisible corner points frame the
+# view, because the map zooms to fit its features (autozoom) and a lone pin would otherwise zoom to street level.
+PINS = dataset("today_station_pins", f"""
+WITH v AS ({tvs_sql(station_default=True)}),
+p AS (
+  SELECT 'Weather station: ' || v.station_name AS label, v.latitude AS lat, v.longitude AS lon, '[51,51,51,255]' AS rgba FROM v
+  {{% if lat and lon %}}
+  UNION ALL SELECT 'Your location', {{{{ lat | float }}}}, {{{{ lon | float }}}}, '[47,111,219,255]'
+  {{% endif %}}
+),
+b AS (SELECT min(lat) la0, max(lat) la1, min(lon) lo0, max(lon) lo1, cos(radians((min(lat) + max(lat)) / 2)) k FROM p),
+g AS (SELECT b.*, greatest(0.2, la1 - la0, (lo1 - lo0) * k) AS span FROM b),
+f AS (
+  SELECT '{{"type":"Feature","geometry":{{"type":"Polygon","coordinates":['
+         || json_format(CAST(transform(sequence(0, 24), i -> ARRAY[
+              p.lon + 0.035 * g.span / g.k * cos(2 * pi() * i / 24), p.lat + 0.035 * g.span * sin(2 * pi() * i / 24)]) AS JSON))
+         || ']}},"properties":{{"fillColor":' || p.rgba || '}}}}' AS geojson
+  FROM p CROSS JOIN g
+  UNION ALL
+  SELECT '{{"type":"Feature","geometry":{{"type":"Point","coordinates":['
+         || CAST(p.lon AS varchar) || ',' || CAST(p.lat - 0.1 * g.span AS varchar)
+         || ']}},"properties":{{"label":' || json_format(CAST(p.label AS JSON)) || ',"fillColor":[0,0,0,0]}}}}'
+  FROM p CROSS JOIN g
+  UNION ALL
+  SELECT '{{"type":"Feature","geometry":{{"type":"Point","coordinates":['
+         || CAST(g.lo0 - 0.4 * g.span / g.k AS varchar) || ',' || CAST(g.la0 - 0.45 * g.span AS varchar)
+         || ']}},"properties":{{"fillColor":[0,0,0,0]}}}}' FROM g
+  UNION ALL
+  SELECT '{{"type":"Feature","geometry":{{"type":"Point","coordinates":['
+         || CAST(g.lo1 + 0.4 * g.span / g.k AS varchar) || ',' || CAST(g.la1 + 0.3 * g.span AS varchar)
+         || ']}},"properties":{{"fillColor":[0,0,0,0]}}}}' FROM g
+)
+SELECT geojson FROM f""", cache_timeout=HOUR)
 
 
 # Every year of this date at each station, with today's high alongside for the year-by-year chart.
@@ -416,9 +493,16 @@ BASE_MAP = "tile://https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/W
 T_RAW = {"query_mode": "raw", "include_search": False, "show_cell_bars": False}   # no in-cell bars: years aren't amounts
 BIG = "big_number_total"
 station = {   # follow a click on the station map (Central Park until then)
-    "card": chart("Today: the station (click one on the map)", "table", CARD, {**T_RAW,
-        "all_columns": [col("label", " "), col("value", "  ")], "order_by_cols": [json.dumps(["ord", True])],
-        "row_limit": 20}),   # above the 12 rows, or Superset shows a "row limit reached" warning
+    "hero": chart("Today at the station", "table", HERO, {**CARD_T, "all_columns": [col("hero", "     ")]}),
+    "pins": chart(rename("Where: the station (dark) and your location (blue)", "Where: the station and your location"),
+                  "deck_geojson", PINS, {
+        "geojson": "geojson", "mapbox_style": BASE_MAP, "autozoom": True,
+        "viewport": {"longitude": -74.0, "latitude": 40.8, "zoom": 8, "bearing": 0, "pitch": 0},
+        "filled": True, "stroked": False, "extruded": False, "point_radius_scale": 0.001, "line_width": 1,
+        # transparent defaults: a default colour would override each feature's own fillColor (dark station, blue you)
+        "fill_color_picker": {"r": 0, "g": 0, "b": 0, "a": 0}, "stroke_color_picker": {"r": 0, "g": 0, "b": 0, "a": 0},
+        "enable_labels": True, "label_property_name": "label", "label_size": 16, "label_size_unit": "pixels",
+        "label_color": {"r": 34, "g": 34, "b": 34, "a": 1}, "row_limit": 20}),
     "records": chart("Today: the records for this date", "table", RECS, {**T_RAW,
         "all_columns": [col("record", "Record"), col("format('%.1f %s', value, unit)", "Value"), col("year", "Year"),
                         col("if(today IS NULL, '', format('%.1f %s', today, unit))", "Today")],
@@ -441,7 +525,8 @@ us = {   # the whole country: outside the State and Station filters
     "rec_lo": chart("Today: US stations at a record low", BIG, TVS, {
         "metric": m("count_if(above_record_low_f <= 0)", "stations"), "subheader": "today's low ties or beats the station's record for this date",
         "y_axis_format": "d"}),
-    "map": chart("Today: every station, high vs normal (click one)", "deck_scatter", TVS, {
+    "map": chart(rename("Today: every station, high vs normal (click one)",
+                        "Click a dot to explore weather history at a different station"), "deck_scatter", TVS, {
         "spatial": {"type": "latlong", "lonCol": "longitude", "latCol": "latitude"},
         "mapbox_style": BASE_MAP, "autozoom": False,
         "viewport": {"longitude": -96.5, "latitude": 38.6, "zoom": 3.35, "bearing": 0, "pitch": 0},
@@ -590,30 +675,42 @@ d2 = dashboard("Weather by location", "weather-by-location", [
     native_filter("NATIVE_FILTER-zip", "ZIP code", ZIPS, "zip", search_all=True,
                   description="Any US ZIP code: the charts show its nearest station"),
 ], css=CARD_CSS)
-NOTE = ("### Today's weather, against every year on record\n"
+NOTE = ("##### About this page\n"
         "Today's numbers are live weather at each of the 1,218 stations of NOAA's US Historical Climatology Network, "
         "from [Open-Meteo](https://open-meteo.com)'s free weather API (NOAA publishes its own readings a day or two late), "
         "each compared with the station's own history for today's date, some going back to the 1860s. "
-        "**Hover over a station on the map, click it** and the second half of the page is about that station "
-        "(until you do: the station nearest you if you shared your location, else Central Park; click it again to clear). Normal means the 1991-2020 average for this date; in the record "
+        "The top of the page is the station nearest you if you shared your location (else Central Park); "
+        "**click a station on the map above** to make the top of the page and the station history about "
+        "that one instead (click it again to clear). Normal means the 1991-2020 average for this date; in the record "
         "watch, the margin is how far today is from the record (negative: a new record). Updated every four hours. "
         "Map tiles &copy; Esri, HERE, Garmin, &copy; [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors.")
 STATION = [station[k] for k in station]
+HERO_CSS = (f"#chart-id-{station['hero']} th {{ font-size: 0 !important; line-height: 0 !important; padding: 0 !important; "
+            f"border: 0 !important; height: 0 !important; }}\n"
+            f"#chart-id-{station['hero']} tr {{ background: transparent !important; }}\n"
+            f"#chart-id-{station['hero']} td {{ pointer-events: none; border: 0 !important; padding-left: 0 !important; }}\n")
 d3 = dashboard("Today in weather history", "today", [
-    [(NOTE, 12, 16)],
-    "Today across the US",
-    [(us["warmer"], 4, 26), (us["rec_hi"], 4, 26), (us["rec_lo"], 4, 26)],
-    # the map, and the clicked station right beside it (results appear where you click)
-    [(us["map"], 8, 96), (station["card"], 4, 96)],
+    # first: the station (nearest to the visitor, the one clicked on the US map, or Central Park) and where it is
+    [(station["hero"], 7, 48), (station["pins"], 5, 48)],
+    # second: every station, coloured by today's high vs normal; a click makes the page about that station
+    [(us["map"], 12, 96)],
     "Today at the station: its history for this date",
     [(station["records"], 4, 56), (station["years"], 8, 56)],
     [(station["decades"], 12, 42)],
+    # then the national totals, ahead of the record watch
+    "Today across the US",
+    [(us["warmer"], 4, 26), (us["rec_hi"], 4, 26), (us["rec_lo"], 4, 26)],
     "Record watch",
     [(us["watch_hi"], 6, 62), (us["watch_lo"], 6, 62)],
-], old_slug="on-this-day", colors=dict(BANDS), cross_filter_scope={us["map"]: STATION})
+    # last: what the page is, as a footnote
+    [(NOTE, 12, 20)],
+], old_slug="on-this-day", css=HERO_CSS,
+    colors={**dict(BANDS), "Weather station": "#333333", "Your location": "#2F6FDB", "frame": "#FFFFFF"},
+    cross_filter_scope={us["map"]: STATION, station["pins"]: []})
 
 # the charts the redesigns replaced
-for name in ["US: yearly temperature anomaly with 10-year trend",   # the 1901-1930 trend is the same curve, shifted
+for name in ["Today: the station (click one on the map)",   # replaced by "Today at the station" + the pin map
+             "US: yearly temperature anomaly with 10-year trend",   # the 1901-1930 trend is the same curve, shifted
              "US: 1901-1930 vs 1991-2020 (°F)",
              "Today: high vs normal by state (°F)", "Today: station", "Today: the station", "Today: temperature now (°F)", "Today: high (°F)",
              "Today: high vs normal (°F)", "Today: beats past years (%)", "Today: last this warm", "Today: precipitation (in)","Right now: temperature (°F)", "Right now: today's high (°F)", "Right now: today's low (°F)",
@@ -624,7 +721,7 @@ for name in ["US: yearly temperature anomaly with 10-year trend",   # the 1901-1
     cid = find("chart", "slice_name", name)
     if cid:
         ok(S.delete(f"{B}/chart/{cid}"))
-for name in ["daily_weather_on_this_day", "today_weather", "calendar_days"]:   # their datasets, unused since
+for name in ["daily_weather_on_this_day", "today_weather", "calendar_days", "today_station_card"]:   # their datasets, unused since
     did = find("dataset", "table_name", name)
     if did:
         ok(S.delete(f"{B}/dataset/{did}"))

@@ -267,8 +267,36 @@ metadata: {name: public-dashboards-data, namespace: lakehouse}
 spec:
   targetRefs:
   - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: public-dashboards-data}
+  # Superset (gunicorn) closes an idle keep-alive connection after GUNICORN_KEEPALIVE (75 s, superset-values.yaml);
+  # Envoy closes its own idle upstream connections first (60 s), so it never sends a request on a connection Superset
+  # has just dropped. Before (gunicorn's default 2 s) a busy page load got 503 "UC" (upstream reset before response)
+  # on some static chunks and the charts that needed them failed with ChunkLoadError (2026-12-30). A reset before
+  # the response started means Superset never saw the request, so it is retried.
+  timeout:
+    http: {connectionIdleTimeout: 60s}
+  retry:
+    numRetries: 2
+    retryOn: {triggers: [reset, connect-failure]}
   rateLimit:
     type: Local
     local:
       rules:
       - limit: {requests: 600, unit: Minute}
+---
+# The page, its assets and the read-only APIs: the same connection handling as the chart data above (no rate limit).
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata: {name: public-dashboards, namespace: lakehouse}
+spec:
+  targetRefs:
+  - {group: gateway.networking.k8s.io, kind: HTTPRoute, name: public-dashboards}
+  # Superset (gunicorn) closes an idle keep-alive connection after GUNICORN_KEEPALIVE (75 s, superset-values.yaml);
+  # Envoy closes its own idle upstream connections first (60 s), so it never sends a request on a connection Superset
+  # has just dropped. Before (gunicorn's default 2 s) a busy page load got 503 "UC" (upstream reset before response)
+  # on some static chunks and the charts that needed them failed with ChunkLoadError (2026-12-30). A reset before
+  # the response started means Superset never saw the request, so it is retried.
+  timeout:
+    http: {connectionIdleTimeout: 60s}
+  retry:
+    numRetries: 2
+    retryOn: {triggers: [reset, connect-failure]}
