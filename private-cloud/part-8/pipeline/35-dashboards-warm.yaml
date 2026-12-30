@@ -1,0 +1,32 @@
+# Warm Superset's cache for the public Today dashboard after each today job (30-today-weather.yaml runs at :07 and takes
+# about 4 minutes): at :20 a headless browser opens the dashboard's default view with force=true (warm_dashboards.py,
+# ConfigMap noaa-pipeline), so the charts' fresh results sit in Superset's cache (5 hours, build-climate-dashboards.py)
+# and a visitor gets the page from it. (2026-12-30)
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: dashboards-warm, namespace: lakehouse}
+spec:
+  schedule: "20 0,4,6,8,12,16,20 * * *"     # 13 minutes after each today job
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 7200
+      template:
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: warm
+            image: mcr.microsoft.com/playwright/python:v1.49.1-noble   # Chromium included; arm64 and amd64
+            resources: {requests: {cpu: 500m, memory: 768Mi}, limits: {memory: 2Gi}}
+            command: ["sh", "-c"]
+            args:
+            - |
+              pip install -q --no-cache-dir playwright==1.49.1 2>&1 | grep -v 'running pip as' || true
+              python /pipeline/warm_dashboards.py
+            volumeMounts: [{name: pipeline, mountPath: /pipeline}]
+          volumes:
+          - {name: pipeline, configMap: {name: noaa-pipeline}}

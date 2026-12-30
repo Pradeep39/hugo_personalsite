@@ -45,12 +45,13 @@ takes the highest worker count any of its triggers asks for:
 
 | Trigger | Workers |
 |---|---|
-| `cron`, 7 am to 11 pm Central | 10, for the public dashboards (Superset asks Trino for 8 workers per query; Kueue's `trino` queue fits 8, and workers 9 and 10 borrow the lakehouse queue's idle quota) |
+| (always) `minReplicaCount: 1` | 1, so a query never waits for a worker to start (2026-12-30; Superset asks for 1 worker per query) |
+| `cron`, 7 am to 11 pm Central | 10, for the public dashboards (Kueue's `trino` queue fits 8, and workers 9 and 10 borrow the lakehouse queue's idle quota) |
 | `metrics-api`: `ClusterSizeMonitor_RequiredWorkers` | 1 as soon as a query waits for a worker |
 | `metrics-api`: `QueryManager_RunningQueries` | 1 per 2 running queries |
 | `metrics-api`: `QueryManager_QueuedQueries` | 1 per queued query |
 
-`cooldownPeriod: 300`: five minutes after the last active trigger the workers go back to zero (between 8 and 1, the
+`cooldownPeriod: 300`: five minutes after the last active trigger the workers go back to one (between 8 and 1, the
 Horizontal Pod Autoscaler steps down by its own 5-minute window). Trino's `/metrics` wants a user name even without
 authentication; the metrics-api scaler sends it as `X-Trino-User` through its `apiKey` header mode.
 

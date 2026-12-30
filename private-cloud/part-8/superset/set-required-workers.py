@@ -1,5 +1,7 @@
-"""Superset's Trino connection asks for 8 workers per query: Trino holds each query until 8 workers are up
-(or 3 minutes pass), and its RequiredWorkers gauge makes KEDA start all 8 at once.
+"""Superset's Trino connection asks for 1 worker per query (2026-12-30; before: 8). KEDA keeps one worker always
+(minReplicaCount 1, ../trino/trino-values.yaml), so a query runs at once; the dashboards' queries are small enough for
+one worker. With 8, a query at night waited ~37 s for all 8 to start (Trino's resourceWaitingTime). The 3-minute wait
+stays as a ceiling for the case where no worker is up.
 Runs inside the Superset pod (PW = admin password prepended)."""
 import json
 
@@ -15,7 +17,7 @@ S.headers["Referer"] = "http://localhost:8088"
 db = S.get(f"{B}/database/", params={"q": json.dumps({"filters": [{"col": "database_name", "opr": "eq", "value": "Weather Lakehouse"}]})}).json()["result"][0]["id"]
 extra = json.loads(S.get(f"{B}/database/{db}/connection").json()["result"].get("extra") or "{}")
 extra.setdefault("engine_params", {}).setdefault("connect_args", {})["session_properties"] = {
-    "required_workers_count": "8",
+    "required_workers_count": "1",
     "required_workers_max_wait_time": "3m",
 }
 r = S.put(f"{B}/database/{db}", json={"extra": json.dumps(extra)})

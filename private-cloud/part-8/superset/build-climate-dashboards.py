@@ -137,6 +137,41 @@ SELECT c.*, CAST(NULL AS varchar) AS zip,
        date_add('month', c.month - 1, DATE '2000-01-01') AS month_of_year
 FROM lake.noaa_gold.station_monthly_cube c
 JOIN """ + PICK + """ ON c.state = p.state AND c.station_id = p.station_id""", "month_start")
+# The rainfall box plot's outliers with their year (the box plot itself only reports their values: Superset's boxplot
+# post-processing returns each group's outliers as bare numbers). Same months (prcp_days >= 25) and the same Tukey rule
+# as the chart: beyond 1.5 x IQR from the quartiles, taken the way Superset's boxplot takes them
+# (np.nanpercentile, method="midpoint": between two values, their average).
+OUTLIERS = dataset("station_rain_outliers", """
+WITH m AS (
+  SELECT c.month, c.year, c.prcp_in, date_format(c.month_start, '%b') AS mon
+  FROM lake.noaa_gold.station_monthly_cube c
+  JOIN """ + PICK + """ ON c.state = p.state AND c.station_id = p.station_id
+  WHERE c.prcp_days >= 25 AND c.prcp_in IS NOT NULL
+),
+r AS (SELECT m.*, row_number() OVER (PARTITION BY month ORDER BY prcp_in) - 1 AS i,
+             count(*) OVER (PARTITION BY month) AS n FROM m),
+q AS (
+  SELECT month,
+         max(CASE WHEN i = floor(0.25 * (n - 1)) THEN prcp_in END) +
+           IF(0.25 * (n - 1) = floor(0.25 * (n - 1)), 0, 0.5) *
+           (coalesce(max(CASE WHEN i = floor(0.25 * (n - 1)) + 1 THEN prcp_in END), max(CASE WHEN i = floor(0.25 * (n - 1)) THEN prcp_in END))
+            - max(CASE WHEN i = floor(0.25 * (n - 1)) THEN prcp_in END)) AS q1,
+         max(CASE WHEN i = floor(0.5 * (n - 1)) THEN prcp_in END) +
+           IF(0.5 * (n - 1) = floor(0.5 * (n - 1)), 0, 0.5) *
+           (coalesce(max(CASE WHEN i = floor(0.5 * (n - 1)) + 1 THEN prcp_in END), max(CASE WHEN i = floor(0.5 * (n - 1)) THEN prcp_in END))
+            - max(CASE WHEN i = floor(0.5 * (n - 1)) THEN prcp_in END)) AS q2,
+         max(CASE WHEN i = floor(0.75 * (n - 1)) THEN prcp_in END) +
+           IF(0.75 * (n - 1) = floor(0.75 * (n - 1)), 0, 0.5) *
+           (coalesce(max(CASE WHEN i = floor(0.75 * (n - 1)) + 1 THEN prcp_in END), max(CASE WHEN i = floor(0.75 * (n - 1)) THEN prcp_in END))
+            - max(CASE WHEN i = floor(0.75 * (n - 1)) THEN prcp_in END)) AS q3
+  FROM r GROUP BY month, n
+)
+SELECT m.month AS month_num, m.mon, m.year, m.prcp_in, round(q.q2, 2) AS median_in,   -- month_num: "month" would clash with the "Month" column label (Trino names are case-insensitive)
+       CASE WHEN m.prcp_in > q.q3 THEN 'wetter' ELSE 'drier' END AS kind, CAST(NULL AS varchar) AS zip
+FROM m JOIN q ON q.month = m.month
+WHERE m.prcp_in > q.q3 + 1.5 * (q.q3 - q.q1) OR m.prcp_in < q.q1 - 1.5 * (q.q3 - q.q1)""", cache_timeout=86400)
+
+
 # The ZIP filter's options: every ZIP code, searched as you type (no default: until then, the location or Central Park).
 ZIPS = dataset("zip_codes", """
 SELECT zip, station_label FROM lake.noaa_gold.zip_station""", cache_timeout=30 * 86400)
@@ -175,7 +210,11 @@ WHERE a.year >= 1895""", "year_start")
 
 
 TODAY = "CAST(current_timestamp AT TIME ZONE 'America/Chicago' AS date)"      # Central time, like the dashboards' readers
-HOUR = 1800   # the "today" datasets change every day and today_weather every 4 hours: cache them for 30 minutes only
+# The "today" datasets change only when the today job runs (every 4 hours at :07, plus 06:07 UTC). Their results stay
+# in Superset's cache for 5 hours, past the next run, and the dashboards-warm CronJob (pipeline/35-dashboards-warm.yaml)
+# reloads the default view with force=true at :20 after each run, so a visitor gets the page from the cache. Views for
+# a shared location or a clicked station aren't warmed; they run live (one worker is always up). Before: 30 minutes.
+HOUR = 5 * 3600
 # One row per station: today's live reading next to the history of this date (earlier years only). Ties for a record
 # go to the most recent year.
 # A click on the station map cross-filters the station charts with a small longitude/latitude box around the click
@@ -435,19 +474,18 @@ nat = {
         **TS, "metrics": [m("AVG(tavg_vs_early_f)", "vs 1901-1930 (°F)")], "adhoc_filters": [CONTIG],
         "rolling_type": "mean", "rolling_periods": 10, "min_periods": 5, "markerEnabled": False, "area": True,
         "y_axis_title": "°F vs 1901-1930", "y_axis_title_position": "Left", "color_scheme": "supersetColors"}),
-    "map": chart("US: anomaly by state, 2015-2025", "country_map", NAT, {
-        "select_country": "usa", "entity": "iso", "metric": m("AVG(tavg_anomaly_f)", "°F vs 1991-2020"),
-        "adhoc_filters": [f("year BETWEEN 2015 AND 2025")], "linear_color_scheme": "oranges", "number_format": "+.2f"}),   # every state is above normal: one-sided, light to dark
-    # 2026 so far (data through the latest NOAA load): every state above normal too, +0.7 to +4.9 °F. Each map spreads
-    # its colours over its own range, so the same shade is a different value on the two maps.
-    "map_2026": chart("US: anomaly by state, 2026 so far (°F vs 1991-2020)", "country_map", NAT, {
-        "select_country": "usa", "entity": "iso", "metric": m("AVG(tavg_anomaly_f)", "°F vs 1991-2020"),
+    # 2026 so far against 1901-1930 (the user's change, 2026-12-30: both state charts compare with a century ago, like
+    # the trend above): every state warmer, +1.5 to +6.5 °F, so a one-sided scale, light to dark.
+    "map_2026": chart(rename("US: anomaly by state, 2026 so far (°F vs 1991-2020)",
+                             "US: anomaly by state, 2026 so far (°F vs 1901-1930)"), "country_map", NAT, {
+        "select_country": "usa", "entity": "iso", "metric": m("AVG(tavg_vs_early_f)", "°F vs 1901-1930"),
         "adhoc_filters": [f("year = 2026")], "linear_color_scheme": "oranges", "number_format": "+.2f"}),
-    # blue below normal, red above, centred on 0 (pale yellow = normal); the few colder cells clip at -3
-    "heat": chart(rename("US: anomaly by state and decade",
-                         "US: each state's decades, warmer (red) or colder (blue) than its 1991-2020 average (°F)"),
+    # each state's decades against its own 1901-1930 average: blue colder, red warmer, pale yellow the same; centred on
+    # 0, -3 to +3 (96% of cells are within -1.3 to +3.0; the warmest 2020s cells clip at +3)
+    "heat": chart(rename("US: each state's decades, warmer (red) or colder (blue) than its 1991-2020 average (°F)",
+                         "US: each state's decades, warmer (red) or colder (blue) than its 1901-1930 average (°F)"),
                   "heatmap_v2", NAT, {
-        "x_axis": "decade", "groupby": "state", "metric": m("AVG(tavg_anomaly_f)", "°F vs 1991-2020"), "show_percentage": False,
+        "x_axis": "decade", "groupby": "state", "metric": m("AVG(tavg_vs_early_f)", "°F vs 1901-1930"), "show_percentage": False,
         "adhoc_filters": [CONTIG], "linear_color_scheme": "blue_yellow_red", "show_legend": True, "show_values": False,
         "normalize_across": "heatmap", "value_bounds": [-3, 3], "y_axis_format": "+.1f", "sort_x_axis": "alpha_asc", "sort_y_axis": "alpha_asc"}),
     "hot": chart("US: days at or above 90 °F per station, by decade", "echarts_timeseries_bar", NAT, {
@@ -493,6 +531,11 @@ loc = {
     "rainbox": chart("Station: monthly rainfall across the years (in)", "box_plot", LOC, {
         "groupby": ["month_name"], "columns": ["year"], "metrics": [m("SUM(prcp_in)", "precipitation")],
         "adhoc_filters": [f("prcp_days >= 25")], "whiskerOptions": "Tukey", "number_format": ".2f", "x_ticks_layout": "auto"}),
+    "rain_out": chart("Station: the unusual months in the box plot, by year", "table", OUTLIERS, {
+        "query_mode": "raw", "include_search": False, "show_cell_bars": False,
+        "all_columns": [col("mon", "Month"), col("year", "Year"), col("round(prcp_in, 2)", "Rainfall (in)"),
+                        col("median_in", "Typical (median, in)")],
+        "order_by_cols": [json.dumps(["month_num", True]), json.dumps(["prcp_in", False])], "row_limit": 200}),
     "prcp": chart("Station: precipitation and snowfall per year (in)", "echarts_timeseries_bar", LOC, {
         **LTS, "metrics": [m("SUM(prcp_in)", "precipitation"), m("SUM(snow_in)", "snowfall")], "y_axis_format": ".0f"}),
     "mheat": chart("Station: mean temperature by month and decade (°F)", "heatmap_v2", LOC, {
@@ -667,7 +710,7 @@ def dashboard(title, slug, rows, filters=(), old_slug=None, colors=None, cross_f
 d1 = dashboard("US climate since 1895", "us-climate", [
     [(nat["big_diff"], 4, 30), (nat["big_now"], 4, 30), (nat["big_n"], 4, 30)],
     [(nat["trend_early"], 12, 55)],
-    [(nat["map"], 6, 70), (nat["map_2026"], 6, 70)],
+    [(nat["map_2026"], 12, 70)],
     [(nat["heat"], 12, 70)],
     [(nat["hot"], 12, 45)],
 ], color_scheme=None)
@@ -687,7 +730,7 @@ d2 = dashboard("Weather by location", "weather-by-location", [
     [(loc["monthly"], 12, 60)],
     [(loc["strip"], 12, 22)],
     [(loc["highlow"], 12, 55)],
-    [(loc["rainbox"], 12, 55)],
+    [(loc["rainbox"], 8, 55), (loc["rain_out"], 4, 55)],
     [(loc["temps"], 8, 55), (loc["anom"], 4, 55)],
     [(loc["mheat"], 8, 60), (loc["prcp"], 4, 60)],
 ], filters=[
@@ -728,7 +771,8 @@ d3 = dashboard("Today in weather history", "today", [
     cross_filter_scope={us["map"]: STATION, station["pins"]: []})
 
 # the charts the redesigns replaced
-for name in ["Today: the station (click one on the map)",   # replaced by "Today at the station" + the pin map
+for name in ["US: anomaly by state, 2015-2025",   # removed from the dashboard by the user (2026-12-30)
+             "Today: the station (click one on the map)",   # replaced by "Today at the station" + the pin map
              "US: yearly temperature anomaly with 10-year trend",   # the 1901-1930 trend is the same curve, shifted
              "US: 1901-1930 vs 1991-2020 (°F)",
              "Today: high vs normal by state (°F)", "Today: station", "Today: the station", "Today: temperature now (°F)", "Today: high (°F)",

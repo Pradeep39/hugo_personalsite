@@ -20,7 +20,7 @@ Every step skips what already exists, so the script is safe to re-run. It prints
 | 2 | A database and role `superset`, its password into a new key of `lakehouse-postgres` | `create-db.sh` |
 | 3 | The Dex client's secret: a new key `superset` in Secret `auth/dex-clients` and a copy in `lakehouse/superset-oidc`, then a Dex restart | |
 | 4 | The chart, with a secret key and admin password generated into Secret `superset-app` and handed to helm from the cluster | `install-superset.sh`, `superset-values.yaml` |
-| 5 | The Trino database *Weather Lakehouse* and the Central Park dashboard; then 8 required workers per query on that connection | `bootstrap-dashboard.py`, `set-required-workers.py` |
+| 5 | The Trino database *Weather Lakehouse* and the Central Park dashboard; then 1 required worker per query on that connection | `bootstrap-dashboard.py`, `set-required-workers.py` |
 | 6 | The climate dashboards on the gold tables: *US climate since 1895*, *Weather by location*, *Today in weather history* | `build-climate-dashboards.py` |
 | 7 | The Public role: anonymous visitors may read the three climate dashboards and their datasets, nothing else | `public-role.py` |
 
@@ -32,9 +32,9 @@ API get the admin password on stdin.
 - **Sign-in.** `superset-values.yaml` sets Flask-AppBuilder's OAuth to Dex (the image adds `authlib` at start-up).
   New users get the Gamma role; logins in `SUPERSET_ADMINS` get Admin. The REST API keeps password login for
   `admin`, which DataHub's Superset ingestion uses.
-- **Required workers.** Trino holds each of Superset's queries until all 8 workers are up (or 3 minutes pass), and
-  that wait is what tells KEDA to start all 8 at once rather than one at a time
-  ([`../trino/`](../trino/)).
+- **Required workers.** Trino runs each of Superset's queries once 1 worker is up, and KEDA always keeps one
+  ([`../trino/`](../trino/)); the daytime schedule adds the rest. Until 2026-12-30 it waited for all 8, which cost a
+  night-time visitor about 37 s.
 - **The public dashboards have two locks**, either enough on its own: the gateway routes only the paths the dashboards
   need ([`../gateway/public-dashboards.yaml`](../gateway/public-dashboards.yaml), chart data rate limited), and the
   Public role can read nothing else. `ALLOW_ADHOC_SUBQUERY` stays off.

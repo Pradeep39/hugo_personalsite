@@ -4,9 +4,12 @@ server:
   keda:
     enabled: true
     pollingInterval: 10
-    cooldownPeriod: 300      # back to zero workers 5 minutes after the last query
-    minReplicaCount: 0
-    maxReplicaCount: 10         # Superset asks for 8 workers per query (required_workers_count); Kueue's trino queue fits exactly 8,
+    cooldownPeriod: 300      # back to one worker 5 minutes after the last query
+    # one worker always (2026-12-30): the dashboards' queries are small (the cube, one-file lookup tables) and Superset
+    # now asks for 1 worker per query, so at night a visitor's first query runs at once instead of waiting ~37 s for
+    # workers to start
+    minReplicaCount: 1
+    maxReplicaCount: 10         # Kueue's trino queue fits 8,
                                 # and workers 9 and 10 borrow the lakehouse queue's idle 4090 quota (reclaimed when Spark needs it)
     triggers:
     # the public dashboards: 10 workers from 7 am to 11 pm Central (2026-12-21: 8 -> 10 for the LinkedIn post's visitors),
