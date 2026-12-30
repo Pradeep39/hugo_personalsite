@@ -332,9 +332,6 @@ nat = {
     "big_now": chart("US: 2020s vs 1991-2020 (°F)", "big_number_total", NAT, {
         "metric": m("AVG(tavg_anomaly_f)", "°F"), "adhoc_filters": [CONTIG, f("year >= 2020")],
         "subheader": "mean temperature anomaly, contiguous US, 2020s so far", "y_axis_format": "+.2f"}),
-    "big_early": chart("US: 1901-1930 vs 1991-2020 (°F)", "big_number_total", NAT, {
-        "metric": m("AVG(tavg_anomaly_f)", "°F"), "adhoc_filters": [CONTIG, f("year BETWEEN 1901 AND 1930")],
-        "subheader": "mean temperature anomaly, contiguous US, 1901-1930", "y_axis_format": "+.2f"}),
     "big_diff": chart("US: 2020s vs 1901-1930 (°F)", "big_number_total", NAT, {
         "metric": m("AVG(CASE WHEN year >= 2020 THEN tavg_anomaly_f END)"
                     " - AVG(CASE WHEN year BETWEEN 1901 AND 1930 THEN tavg_anomaly_f END)", "°F"),
@@ -349,6 +346,11 @@ nat = {
     "map": chart("US: anomaly by state, 2015-2025", "country_map", NAT, {
         "select_country": "usa", "entity": "iso", "metric": m("AVG(tavg_anomaly_f)", "°F vs 1991-2020"),
         "adhoc_filters": [f("year BETWEEN 2015 AND 2025")], "linear_color_scheme": "oranges", "number_format": "+.2f"}),   # every state is above normal: one-sided, light to dark
+    # 2026 so far (data through the latest NOAA load): every state above normal too, +0.7 to +4.9 °F. Each map spreads
+    # its colours over its own range, so the same shade is a different value on the two maps.
+    "map_2026": chart("US: anomaly by state, 2026 so far (°F vs 1991-2020)", "country_map", NAT, {
+        "select_country": "usa", "entity": "iso", "metric": m("AVG(tavg_anomaly_f)", "°F vs 1991-2020"),
+        "adhoc_filters": [f("year = 2026")], "linear_color_scheme": "oranges", "number_format": "+.2f"}),
     # blue below normal, red above, centred on 0 (pale yellow = normal); the few colder cells clip at -3
     "heat": chart(rename("US: anomaly by state and decade",
                          "US: each state's decades, warmer (red) or colder (blue) than its 1991-2020 average (°F)"),
@@ -559,9 +561,10 @@ def dashboard(title, slug, rows, filters=(), old_slug=None, colors=None, cross_f
 
 
 d1 = dashboard("US climate since 1895", "us-climate", [
-    [(nat["big_diff"], 3, 30), (nat["big_now"], 3, 30), (nat["big_early"], 3, 30), (nat["big_n"], 3, 30)],
+    [(nat["big_diff"], 4, 30), (nat["big_now"], 4, 30), (nat["big_n"], 4, 30)],
     [(nat["trend_early"], 12, 55)],
-    [(nat["map"], 6, 70), (nat["heat"], 6, 70)],
+    [(nat["map"], 6, 70), (nat["map_2026"], 6, 70)],
+    [(nat["heat"], 12, 70)],
     [(nat["hot"], 12, 45)],
 ], color_scheme=None)
 # The record cards are one-cell tables: no header row, no striping, and a click on the card filters nothing.
@@ -611,6 +614,7 @@ d3 = dashboard("Today in weather history", "today", [
 
 # the charts the redesigns replaced
 for name in ["US: yearly temperature anomaly with 10-year trend",   # the 1901-1930 trend is the same curve, shifted
+             "US: 1901-1930 vs 1991-2020 (°F)",
              "Today: high vs normal by state (°F)", "Today: station", "Today: the station", "Today: temperature now (°F)", "Today: high (°F)",
              "Today: high vs normal (°F)", "Today: beats past years (%)", "Today: last this warm", "Today: precipitation (in)","Right now: temperature (°F)", "Right now: today's high (°F)", "Right now: today's low (°F)",
              "Right now: precipitation today (in)", "Right now: source", "On this day: hottest high (°F)",
