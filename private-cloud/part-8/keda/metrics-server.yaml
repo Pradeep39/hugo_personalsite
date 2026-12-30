@@ -5,7 +5,7 @@
 #
 # --kubelet-insecure-tls: kubeadm's kubelets serve self-signed certificates, so metrics-server can't verify them.
 # The usual homelab trade-off; the proper fix is kubelet serving certificates (serverTLSBootstrap plus approved CSRs)
-# on every node. (2026-12-30)
+# on every node. Resolution 15 s, matching the autoscaler's 15 s cycle (10 s was tried and rolled back). (2026-12-30)
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -106,7 +106,7 @@ spec:
         - --secure-port=10250
         - --kubelet-preferred-address-types=InternalIP,ExternalIP,Hostname
         - --kubelet-use-node-status-port
-        - --metric-resolution=15s
+        - --metric-resolution=15s          # 10s is its minimum, and then --kubelet-request-timeout must be below it
         - --kubelet-insecure-tls
         ports:
         - {name: https, containerPort: 10250, protocol: TCP}

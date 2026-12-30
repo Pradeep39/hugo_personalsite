@@ -9,10 +9,11 @@ server:
     # now asks for 1 worker per query, so at night a visitor's first query runs at once instead of waiting ~37 s for
     # workers to start
     minReplicaCount: 1
-    maxReplicaCount: 10         # Kueue's trino queue fits 8,
-                                # and workers 9 and 10 borrow the lakehouse queue's idle 4090 quota (reclaimed when Spark needs it)
+    maxReplicaCount: 8          # Kueue's trino queue fits exactly 8 (2026-12-30: was 10, with 9 and 10 borrowing)
     triggers:
-    # the public dashboards: 10 workers from 7 am to 11 pm Central (2026-12-21: 8 -> 10 for the LinkedIn post's visitors),
+    # the public dashboards: 4 workers from 7 am to 11 pm Central (2026-12-30: 10 -> 4; measured, 4 and 8 warm workers
+    # loaded the Today page in the same time, 14.3 vs 13.3 s, so Spark gets the other 4 workers' quota back by day;
+    # the query triggers below still add workers up to 8 under load. 2026-12-21: 8 -> 10 for the LinkedIn post),
     # so a visitor never waits for workers to start
     # (KEDA takes the highest count any trigger asks for; at night the query triggers below scale from zero as before)
     - type: cron
@@ -20,7 +21,7 @@ server:
         timezone: America/Chicago
         start: "0 7 * * *"
         end: "0 23 * * *"
-        desiredReplicas: "10"
+        desiredReplicas: "4"
     # a query that finds no worker waits (query-manager.required-workers=1, up to 5 min) and raises RequiredWorkers
     - type: metrics-api
       metricType: Value
@@ -65,7 +66,9 @@ server:
 coordinator:
   affinity:
     nodeAffinity:
-      # prefer the GPU node (amd64, 32 CPUs, 64 GiB) whenever it is up; the Pis are the fallback
+      # prefer the GPU node (amd64, 32 CPUs, 64 GiB) whenever it is up; the Pis are the fallback. Preferred affinity
+      # only counts when the pod is scheduled: after the GPU node is back from an outage, restart the coordinator
+      # (it sat on worker04 from 2026-12-24 to 12-30 after the node's move to a wired connection)
       preferredDuringSchedulingIgnoredDuringExecution:
       - weight: 100
         preference:
@@ -79,7 +82,10 @@ coordinator:
   config:
     query: {maxMemoryPerNode: "512MB"}
   resources:
-    requests: {cpu: 100m, memory: 3Gi}
+    # 1 CPU reserved (no limit): under concurrent dashboard loads the coordinator's analysis step (planning, Iceberg
+    # metadata from the RustFS catalog) is the bottleneck: 0.5 s -> 3-7 s per query with 4 Superset pods on a Pi
+    # (2026-12-30). On the GPU node's cores, and not starved by its neighbours.
+    requests: {cpu: "1", memory: 3Gi}
     limits: {memory: 4Gi}
 worker:
   # Kueue: every worker pod is a Workload in LocalQueue "trino" (plain-pod integration), at priority "interactive"
