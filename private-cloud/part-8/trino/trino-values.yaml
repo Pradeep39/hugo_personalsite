@@ -122,3 +122,8 @@ catalogs:
     s3.path-style-access=true
     s3.aws-access-key=${ENV:AWS_ACCESS_KEY_ID}
     s3.aws-secret-key=${ENV:AWS_SECRET_ACCESS_KEY}
+    # Parquet footers cached in memory on every node (2026-12-30; Trino 484 default NONE, 10MB): repeated dashboard
+    # queries over the same small gold files skip re-reading each file's footer from RustFS. (The Iceberg metadata
+    # cache, iceberg.metadata-cache.enabled, is already on by default.)
+    iceberg.parquet-footer-cache.type=MEMORY
+    iceberg.parquet-footer-cache.memory.max-size=64MB
