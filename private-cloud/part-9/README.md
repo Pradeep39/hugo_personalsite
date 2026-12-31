@@ -63,7 +63,7 @@ RTX 4090, NCCL 2.32.7, 4 prompts, 48 new tokens each, greedy decoding. Decode th
 *Micro-batches*: each prompt is its own micro-batch, so pipeline stages work on different prompts at once.
 *Batched*: the four prompts decode together as one batch.
 
-| Layout | Stands for | Processes | Weights per process | Micro-batches | Batched |
+| Layout | Stands for | Processes | Weights per process | Micro-batches (tokens/s) | Batched (tokens/s) |
 |---|---|---|---|---|---|
 | Unsplit | one GPU | 1 | 10.13 GB | 70.9 | **192.9** |
 | PP=4 | 4 machines x 1 GPU | 4 | 1.75-3.31 GB | 100.6 | 153.3 |
@@ -105,20 +105,21 @@ vLLM 0.36 (`vllm/vllm-openai:v0.36.0`) ships NCCL 2.32, so its ranks can share t
   and its start-up check compares the share with the GPU's free memory.
 * **Four ranks:** `NCCL_MAX_CTAS=1 NCCL_BUFFSIZE=1048576`, as above.
 
-Results (same prompts, batched, through Ray, tokens/s):
+Results: decode throughput, tokens generated per second over the same four prompts (48 each), batched, through Ray.
+*Eager*: every kernel launched by the CPU; *CUDA graphs*: each decoding step recorded once and replayed.
 
-| Layout | Ray workers | Eager | CUDA graphs |
+| Layout | Ray workers | Eager (tokens/s) | CUDA graphs (tokens/s) |
 |---|---|---|---|
 | Unsplit | 1 x 1 GPU | 228.7 | **358.0** |
 | PP=2 | 2 x 0.5 GPU | 331.8 | 347.6 |
 | PP=4 | 4 x 0.25 GPU | 291.0 | 305.9 |
-| TP=2 | 2 x 0.5 GPU | 172.9 | |
-| TP=4 | 4 x 0.25 GPU | 173.7 | |
-| TP=2 x PP=2 | 4 x 0.25 GPU | 289.9 | |
+| TP=2 | 2 x 0.5 GPU | 172.9 | 325.9 |
+| TP=4 | 4 x 0.25 GPU | 173.7 | 314.4 |
+| TP=2 x PP=2 | 4 x 0.25 GPU | 289.9 | 317.9 |
 
 With CUDA graphs off, a batch of four is limited by the CPU launching kernels one at a time, and pipeline stages in
 separate processes share that work, so PP looked faster than the unsplit model; with CUDA graphs on, the unsplit
-model is fastest, as it should be on one GPU. TP=2 and TP=4 with `external_launcher` (`vllm_one_gpu.py`, eager)
+model is fastest, as it should be on one GPU, and every split lands within 15% of it (306 to 348). TP=2 and TP=4 with `external_launcher` (`vllm_one_gpu.py`, eager)
 gave 181 and 180.
 
 An earlier version used hand-written collectives over CUDA IPC (`ipccomm.py`, in this repository's history), before
