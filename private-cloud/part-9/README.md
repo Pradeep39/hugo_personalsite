@@ -26,7 +26,9 @@ pipeline bubble looks like. Written for part 9 of [Build a Private Cloud with Sy
 | `test_awq.py` | INT4 against float32 on random and real layers, and shards against the whole layer. |
 | `run.sh` | Starts the MPS daemon, preloads the newer NCCL and turns the switch on, runs one entry point. |
 | `gpu-run.sh`, `run-all.sh`, `summarize.py` | For Kubernetes: run one entry point in a short-lived GPU pod (admitted by Kueue); run every layout in both modes; print the results table. |
-| `10-nvidia-device-plugin.yaml`, `20-kueue-gpu.yaml`, `30-model-cache.yaml` | The GPU node's RuntimeClass and device plugin; a namespace `tp-pp` and a Kueue queue for the GPU; the model cache volume and its download Job (the model, `tokenizers`, `safetensors`, NCCL 2.30+). |
+| `vllm_one_gpu.py` | vLLM with tensor parallelism on one GPU: the ranks started by hand (`external_launcher`), every one on device 0. |
+| `vllm_ray_one_gpu.py` | vLLM with pipeline (and tensor) parallelism on one GPU through Ray: a placement group with a fraction of the GPU per rank, the engine in a Ray actor inside it. |
+| `10-nvidia-device-plugin.yaml`, `20-kueue-gpu.yaml`, `30-model-cache.yaml`, `40-vllm-ray.yaml` | The GPU node's RuntimeClass and device plugin; a namespace `tp-pp` and a Kueue queue for the GPU; the model cache volume and its download Job (the model, `tokenizers`, `safetensors`, NCCL 2.30+); Ray for the vLLM runs. |
 
 ## Run it on Kubernetes
 
@@ -85,6 +87,39 @@ RTX 4090, NCCL 2.32.7, 4 prompts, 48 new tokens each, greedy decoding. Decode th
   different turn at its 30th token, a near-tie tipped by a different rounding order.
 * **On one GPU, the unsplit model wins**, narrowly against TP=2 x PP=2. With real GPUs every piece brings its own
   memory and bandwidth, which is where the parallelisms pay.
+
+## The same layouts in vLLM
+
+vLLM 0.36 (`vllm/vllm-openai:v0.36.0`) ships NCCL 2.32, so its ranks can share the GPU too, with
+`NCCL_MULTI_RANK_GPU_ENABLE=1`. What it takes:
+
+* **Tensor parallelism alone** (`vllm_one_gpu.py`): start the ranks by hand with `distributed_executor_backend=
+  "external_launcher"` and `LOCAL_RANK=0` for every one. This can't do pipeline parallelism ("pipeline parallelism
+  with external_launcher" is rejected: the model runner doesn't keep the ranks in step).
+* **Pipeline parallelism, through Ray** (`vllm_ray_one_gpu.py`). With no placement group around it, vLLM asks Ray for
+  `{GPU: 1.0}` per rank and waits forever on a one-GPU node. So the script creates the placement group itself, with
+  `{GPU: 1/world}` per rank, sets `VLLM_RAY_PER_WORKER_GPUS` to match, and runs the engine inside a Ray actor in
+  that group, in-process (`VLLM_ENABLE_V1_MULTIPROCESSING=0`: an engine subprocess wouldn't see the group).
+* **Memory, either way:** `kv_cache_memory_bytes` per rank and `gpu_memory_utilization` = the rank's share. vLLM's
+  profiling counts the other ranks' memory on the same GPU as its own ("No available memory for the cache blocks"),
+  and its start-up check compares the share with the GPU's free memory.
+* **Four ranks:** `NCCL_MAX_CTAS=1 NCCL_BUFFSIZE=1048576`, as above.
+
+Results (same prompts, batched, through Ray, tokens/s):
+
+| Layout | Ray workers | Eager | CUDA graphs |
+|---|---|---|---|
+| Unsplit | 1 x 1 GPU | 228.7 | **358.0** |
+| PP=2 | 2 x 0.5 GPU | 331.8 | 347.6 |
+| PP=4 | 4 x 0.25 GPU | 291.0 | 305.9 |
+| TP=2 | 2 x 0.5 GPU | 172.9 | |
+| TP=4 | 4 x 0.25 GPU | 173.7 | |
+| TP=2 x PP=2 | 4 x 0.25 GPU | 289.9 | |
+
+With CUDA graphs off, a batch of four is limited by the CPU launching kernels one at a time, and pipeline stages in
+separate processes share that work, so PP looked faster than the unsplit model; with CUDA graphs on, the unsplit
+model is fastest, as it should be on one GPU. TP=2 and TP=4 with `external_launcher` (`vllm_one_gpu.py`, eager)
+gave 181 and 180.
 
 An earlier version used hand-written collectives over CUDA IPC (`ipccomm.py`, in this repository's history), before
 NCCL's multi-rank mode turned up; NCCL's all-reduce is 3 to 8 times faster (17 us against 136 for one token's

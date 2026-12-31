@@ -1,0 +1,28 @@
+# For the vLLM runs: Ray, installed into the model cache volume with the vLLM image itself, so it matches that
+# image's Python (the vLLM image doesn't include Ray). Then:
+#   IMG=vllm/vllm-openai:v0.36.0 POD_ENV="PYTHON=python3 PYLIB=/models/pylib-ray NCCL_LIB=/none" \
+#     ./gpu-run.sh vllm_ray_one_gpu.py --tp 1 --pp 2 --graphs
+# (NCCL_LIB=/none: the vLLM image ships NCCL 2.32 already, so run.sh doesn't preload the volume's.) No GPU needed.
+apiVersion: batch/v1
+kind: Job
+metadata: {name: tp-pp-vllm-ray, namespace: tp-pp}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector: {node.pradeepr.cloud/pool: gpu}
+      tolerations: [{key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}]
+      containers:
+      - name: install
+        image: vllm/vllm-openai:v0.36.0
+        resources: {requests: {cpu: 500m, memory: 1Gi}}
+        command: ["sh", "-euc"]
+        args:
+        - |
+          pip install -q --target /models/pylib-ray "ray[default]==2.61.0"
+          PYTHONPATH=/models/pylib-ray python3 -c "import ray, vllm; print('ray', ray.__version__, 'vllm', vllm.__version__)"
+        volumeMounts: [{name: models, mountPath: /models}]
+      volumes:
+      - {name: models, persistentVolumeClaim: {claimName: tp-pp-models}}
