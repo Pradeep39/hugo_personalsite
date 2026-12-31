@@ -1,0 +1,62 @@
+# The GPU node's Kubernetes side: a RuntimeClass "nvidia" and the NVIDIA device plugin, so pods can request
+# nvidia.com/gpu. Before applying it, on the GPU node: the NVIDIA driver, the NVIDIA Container Toolkit with
+# `nvidia-ctk runtime configure --runtime=containerd` (adds the "nvidia" runtime handler) and a containerd restart;
+# then label the node: kubectl label node <gpu-node> node.pradeepr.cloud/pool=gpu
+# (The soft taint dedicated=gpu:PreferNoSchedule tolerated below is optional: it keeps other pods off the GPU node.)
+#
+# 1. RuntimeClass "nvidia": pods that need the GPU (and the device plugin) run with containerd's nvidia runtime.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: nvidia
+handler: nvidia
+scheduling:
+  nodeSelector:
+    node.pradeepr.cloud/pool: gpu      # only the GPU node has the handler
+---
+# 2. NVIDIA device plugin v0.20.2 (upstream deployments/static/nvidia-device-plugin.yml), changed to: run only on the
+#    GPU node, under the nvidia runtime (so it can load NVML), tolerate the node's soft taint.
+#    It advertises nvidia.com/gpu: 1 on the node.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nvidia-device-plugin-daemonset
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels:
+      name: nvidia-device-plugin-ds
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        name: nvidia-device-plugin-ds
+    spec:
+      runtimeClassName: nvidia
+      nodeSelector:
+        node.pradeepr.cloud/pool: gpu
+      tolerations:
+      - key: nvidia.com/gpu
+        operator: Exists
+        effect: NoSchedule
+      - key: dedicated
+        operator: Equal
+        value: gpu
+      priorityClassName: "system-node-critical"
+      containers:
+      - image: nvcr.io/nvidia/k8s-device-plugin:v0.20.2
+        name: nvidia-device-plugin-ctr
+        env: []
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+        - name: kubelet-device-plugins-dir
+          mountPath: /var/lib/kubelet/device-plugins
+      volumes:
+      - name: kubelet-device-plugins-dir
+        hostPath:
+          path: /var/lib/kubelet/device-plugins
+          type: Directory

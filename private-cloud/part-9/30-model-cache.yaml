@@ -1,0 +1,42 @@
+# The model cache: a local volume on the GPU node holding Qwen/Qwen3-14B-AWQ (INT4, about 10 GB), the two Python
+# packages the GPU image lacks (tokenizers, safetensors) and NCCL 2.30 or later (several ranks on one GPU; run.sh
+# preloads it in place of PyTorch's own). The download Job needs no GPU and takes 15 minutes or so. Storage class
+# local-path (Rancher's local-path-provisioner): any storage class the GPU node can mount will do.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: tp-pp-models, namespace: tp-pp}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: {requests: {storage: 40Gi}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: tp-pp-download, namespace: tp-pp}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector: {node.pradeepr.cloud/pool: gpu}
+      tolerations: [{key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}]
+      containers:
+      - name: download
+        image: ghcr.io/pradeep39/pytorch-manim:2026-12-08-470c9f4
+        resources: {requests: {cpu: 500m, memory: 1Gi}}
+        command: ["sh", "-euc"]
+        args:
+        - |
+          pip install -q --target /models/pylib "tokenizers<1" safetensors    # tokenizers 1.0 changed the Tokenizer API
+          pip install -q --no-deps --target /models/nccl "nvidia-nccl-cu12>=2.30"   # NCCL_MULTI_RANK_GPU_ENABLE
+          M=/models/Qwen3-14B-AWQ; mkdir -p $M; cd $M
+          curl -sSfL https://huggingface.co/api/models/Qwen/Qwen3-14B-AWQ -o model-info.json
+          for f in $(python -c "import json;print(' '.join(s['rfilename'] for s in json.load(open('model-info.json'))['siblings'] if not s['rfilename'].startswith('.')))"); do
+            [ -s "$f" ] || { curl -sSfL --retry 3 -o "$f.part" "https://huggingface.co/Qwen/Qwen3-14B-AWQ/resolve/main/$f" && mv "$f.part" "$f"; }
+            echo "$(du -h "$f" | cut -f1) $f"
+          done
+          du -sh $M /models/pylib
+        volumeMounts: [{name: models, mountPath: /models}]
+      volumes:
+      - {name: models, persistentVolumeClaim: {claimName: tp-pp-models}}

@@ -1,0 +1,34 @@
+# A Kueue queue for the GPU: the runs of this experiment are admitted against a quota of one GPU, so they wait their
+# turn instead of fighting over it (and share it with anything else on the same ClusterQueue). Needs Kueue (v0.21
+# here) with the pod integration enabled. Namespace tp-pp, LocalQueue gpu: gpu-run.sh's defaults.
+apiVersion: v1
+kind: Namespace
+metadata: {name: tp-pp}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata: {name: gpu-node}
+spec:
+  nodeLabels: {node.pradeepr.cloud/pool: gpu}
+  tolerations:
+  - {key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata: {name: tp-pp}
+spec:
+  namespaceSelector:
+    matchLabels: {kubernetes.io/metadata.name: tp-pp}
+  resourceGroups:
+  - coveredResources: ["cpu", "memory", "nvidia.com/gpu"]
+    flavors:
+    - name: gpu-node
+      resources:
+      - {name: cpu, nominalQuota: "8"}
+      - {name: memory, nominalQuota: 24Gi}
+      - {name: nvidia.com/gpu, nominalQuota: "1"}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata: {name: gpu, namespace: tp-pp}
+spec: {clusterQueue: tp-pp}
