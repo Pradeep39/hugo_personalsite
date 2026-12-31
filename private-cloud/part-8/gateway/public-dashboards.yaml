@@ -18,11 +18,20 @@ spec:
   privateKey: {algorithm: ECDSA, size: 256}
   issuerRef: {name: letsencrypt-prod, kind: Issuer}     # the lakehouse Issuer from 50-lakehouse-uis.yaml
 ---
-# Short paths. /today and /weather-by-location (and /locate, the dashboard note's "use your location") ask the browser
-# for the visitor's location and open the dashboard in standalone mode (no Superset menus) at the nearest station
-# (?lat=&lon=, rounded to 0.01 degrees, read by the datasets with url_param); declined, unavailable or unanswered in
-# 10 s, they open it without (Central Park). /us-climate is national: a plain forward. The bare hostname is an index.
-# (Location since 2026-12-29.)
+# Short paths. /today asks the browser for the visitor's location and opens the dashboard in standalone mode (no
+# Superset menus) at the nearest station (?lat=&lon=, rounded to 0.01 degrees, read by the datasets with url_param);
+# declined, unavailable or unanswered in 10 s, it opens it without (Central Park). /weather-by-location is a page
+# around its dashboard: a ZIP box and a "Use my location" button above it, the dashboard in a frame below, without
+# Superset's filter bar. A complete ZIP code reloads the dashboard with ?zip= at once (Superset's own filters wait for
+# Apply filters), and the page's address keeps ?zip= or ?lat=&lon= so it can be shared. Superset's X-Frame-Options
+# SAMEORIGIN allows the frame: same host. /locate forwards to it. /us-climate is national: a plain forward. The bare
+# hostname is an index. (Location since 2026-12-29, the ZIP page since 2026-12-30.)
+# On arrival with no ?zip= or ?lat=&lon=, the page asks for the location as before unless the visitor has said no.
+# The box searches ZIP codes and cities as you type: the page asks Superset's chart-data API (as the Public role, with
+# its CSRF token) for up to 8 rows of the location_search dataset (id 19, build-climate-dashboards.py) whose search key
+# starts with the typed text, and shows their labels ("08520 · Hightstown, NJ", "Hightstown, NJ"). Five digits apply
+# at once; a city opens the dashboard with ?place=<Census place id>. Envoy Gateway serves inline bodies over 4 KiB
+# (a 6 KB test page, 2026-12-30).
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: HTTPRouteFilter
 metadata: {name: dashboards-today, namespace: lakehouse}
@@ -85,28 +94,119 @@ spec:
       inline: |
         <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
         <title>Weather by location</title><style>
-        body{margin:0;min-height:100vh;background:#0d1626;color:#e8edf5;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;display:grid;place-items:center}
-        main{max-width:560px;padding:32px} h1{font-size:24px;margin:0 0 8px} p{color:#9aa7ba} a{color:#8fb3ff}
-        </style></head><body><main>
-        <h1>Weather by location</h1>
-        <p id="msg">Opening the weather station nearest you. Your browser asks first; only coordinates rounded to about 1 km are passed on, and nothing is stored.</p>
-        <p><a id="skip" href="/superset/dashboard/weather-by-location/?standalone=1">Continue without my location</a> (Central Park, New York).</p>
+        html,body{margin:0;height:100vh;background:#121212;color:#e8edf5;font:15px/1.4 system-ui,sans-serif}
+        body{display:flex;flex-direction:column;height:100dvh}
+        header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px 18px;border-bottom:1px solid #2a2a2a;background:#181818;position:relative;z-index:2}
+        .home{color:#e8edf5;text-decoration:none;font-weight:600;font-size:17px;margin-right:8px}
+        label,#status{color:#9aa7ba} #status{font-size:13px}
+        .box{position:relative}
+        input,button{padding:7px 10px;border:1px solid #3a3a3a;border-radius:8px;font:inherit}
+        input{width:17em;max-width:60vw;background:#0f0f0f;color:#e8edf5} button{background:#202020;color:#8fb3ff;cursor:pointer}
+        input:focus,button:hover{outline:none;border-color:#5b8def}
+        ul{position:absolute;left:0;top:calc(1em + 22px);margin:4px 0 0;padding:4px;right:0;box-sizing:border-box;list-style:none;background:#1d1d1d;border:1px solid #3a3a3a;border-radius:8px;box-shadow:0 8px 24px #0008}
+        li{padding:6px 10px;border-radius:6px;cursor:pointer;white-space:nowrap} li[aria-selected=true],li:hover{background:#2b3a52}
+        iframe{flex:1;width:100vw;border:0;display:block}
+        </style></head><body>
+        <header>
+          <a class="home" href="/">Weather by location</a>
+          <label for="q">ZIP code or city</label>
+          <span class="box"><input id="q" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="list" autocomplete="off" spellcheck="false" placeholder="e.g. 08520 or Hightstown">
+          <ul id="list" role="listbox" hidden></ul></span>
+          <button id="loc" type="button">Use my location</button>
+          <span id="status" role="status"></span>
+        </header>
+        <iframe id="dash" title="Weather by location dashboard"></iframe>
         <script>
-        var DASH = "/superset/dashboard/weather-by-location/?standalone=1", done = false, msg = document.getElementById("msg");
-        function go(q) { if (done) return; done = true; location.replace(DASH + (q || "")); }
-        function here(p) { msg.textContent = "Found you. Opening the nearest station\u2026";
-          go("&lat=" + p.coords.latitude.toFixed(2) + "&lon=" + p.coords.longitude.toFixed(2)); }
-        if (!navigator.geolocation) go();
-        else {
-          var ask = function () { navigator.geolocation.getCurrentPosition(here, function () { go(); },
-                                   {enableHighAccuracy: false, timeout: 8000, maximumAge: 600000}); };
-          if (navigator.permissions && navigator.permissions.query)
-            navigator.permissions.query({name: "geolocation"}).then(function (s) { s.state === "denied" ? go() : ask(); }, ask);
-          else ask();
-          setTimeout(function () { go(); }, 10000);   // the prompt left unanswered
+        var DASH = "/superset/dashboard/weather-by-location/?standalone=1&show_filters=false", DS = 19;
+        var PCT = String.fromCharCode(37);   // no percent sign in the page: Envoy reads it as a format operator
+        var $ = function (id) { return document.getElementById(id); };
+        var frame = $("dash"), q = $("q"), list = $("list"), status = $("status"), shown = null, csrf = null,
+            items = [], active = -1, seq = 0, timer = null;
+        function show(p, label) {
+          status.textContent = label || "";
+          if (p === shown) return;
+          shown = p; frame.src = DASH + (p ? "&" + p : "");
+          history.replaceState(null, "", "/weather-by-location" + (p ? "?" + p : ""));
         }
+        function norm(s) { return s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim(); }
+        function rows(filters, n) {
+          var tok = csrf ? Promise.resolve(csrf) : fetch("/api/v1/security/csrf_token/", {credentials: "same-origin"})
+            .then(function (r) { return r.json(); }).then(function (j) { return (csrf = j.result); });
+          return tok.then(function (t) {
+            return fetch("/api/v1/chart/data", {method: "POST", credentials: "same-origin",
+              headers: {"Content-Type": "application/json", "X-CSRFToken": t},
+              body: JSON.stringify({datasource: {id: DS, type: "table"}, result_format: "json", result_type: "full",
+                queries: [{columns: ["kind", "key", "label", "weight"], metrics: [], filters: filters,
+                           orderby: [["weight", false]], row_limit: n}]})});
+          }).then(function (r) { if (!r.ok) throw r.status; return r.json(); })
+            .then(function (j) { return (j.result && j.result[0].data) || []; });
+        }
+        function close() { list.hidden = true; q.setAttribute("aria-expanded", "false"); active = -1; }
+        function render() {
+          list.textContent = "";
+          items.forEach(function (it, i) {
+            var li = document.createElement("li");
+            li.id = "o" + i; li.setAttribute("role", "option"); li.setAttribute("aria-selected", i === active);
+            li.textContent = it.label;
+            li.addEventListener("mousedown", function (e) { e.preventDefault(); pick(it); });
+            list.appendChild(li);
+          });
+          list.hidden = !items.length; q.setAttribute("aria-expanded", items.length ? "true" : "false");
+          if (active >= 0) q.setAttribute("aria-activedescendant", "o" + active); else q.removeAttribute("aria-activedescendant");
+        }
+        function pick(it) {
+          q.value = it.label; items = []; close(); render();
+          show((it.kind === "zip" ? "zip=" : "place=") + it.key, "Nearest station to " + (it.kind === "zip" ? "ZIP code " : "") + it.label);
+        }
+        function lookup() {
+          var term = norm(q.value), n = ++seq;
+          if (/^\d{5}$/.test(term)) show("zip=" + term, "Nearest station to ZIP code " + term);
+          if (term.length < 2) { items = []; close(); render(); return; }
+          rows([{col: "search", op: "LIKE", val: term + PCT}], 8).then(function (r) {
+            if (n !== seq) return;
+            items = r; active = -1; render();
+            if (/^\d{5}$/.test(term) && r.length) status.textContent = "Nearest station to ZIP code " + r[0].label;
+          }, function () { if (n === seq) status.textContent = "Search isn't available right now; a five-digit ZIP code still works"; });
+        }
+        q.addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(lookup, 180); });
+        q.addEventListener("keydown", function (e) {
+          if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            if (!items.length) return; e.preventDefault();
+            var n = items.length + 1, x = active + 1 + (e.key === "ArrowDown" ? 1 : n - 1);
+            active = x - Math.floor(x / n) * n - 1; render();
+          } else if (e.key === "Enter") { if (items.length) pick(items[Math.max(active, 0)]); }
+          else if (e.key === "Escape") close();
+        });
+        q.addEventListener("blur", close);
+        q.addEventListener("focus", function () { if (items.length) render(); });
+        function locate(fallback) {
+          var done = false, none = function () { if (fallback) show("", "No location; showing Central Park"); else status.textContent = "Location not shared"; };
+          if (!navigator.geolocation) { status.textContent = "Location isn't available in this browser"; if (fallback) show(""); return; }
+          status.textContent = "Asking your browser for your location…";
+          var t = setTimeout(function () { if (!done) { done = true; none(); } }, 10000);
+          navigator.geolocation.getCurrentPosition(function (p) {
+            clearTimeout(t); done = true; q.value = "";
+            show("lat=" + p.coords.latitude.toFixed(2) + "&lon=" + p.coords.longitude.toFixed(2), "Nearest station to your location");
+          }, function () { clearTimeout(t); if (!done) { done = true; none(); } }, {enableHighAccuracy: false, timeout: 8000, maximumAge: 600000});
+        }
+        $("loc").addEventListener("click", function () { locate(false); });
+        var u = new URLSearchParams(location.search), z0 = (u.get("zip") || "").replace(/\D/g, ""),
+            p0 = (u.get("place") || "").replace(/\D/g, ""), la = parseFloat(u.get("lat")), lo = parseFloat(u.get("lon"));
+        function label(filters, prefix) {
+          rows(filters, 1).then(function (r) { if (r.length) { q.value = r[0].label; status.textContent = "Nearest station to " + prefix + r[0].label; } }, function () {});
+        }
+        if (z0.length === 5) { q.value = z0; show("zip=" + z0, "Nearest station to ZIP code " + z0);
+          label([{col: "kind", op: "==", val: "zip"}, {col: "key", op: "==", val: z0}], "ZIP code "); }
+        else if (p0.length === 7) { show("place=" + p0, "");
+          label([{col: "kind", op: "==", val: "place"}, {col: "key", op: "==", val: p0}], ""); }
+        else if (isFinite(la) && isFinite(lo)) show("lat=" + la.toFixed(2) + "&lon=" + lo.toFixed(2), "Nearest station to your location");
+        else if (u.has("locate")) locate(true);
+        else if (navigator.permissions && navigator.permissions.query)
+          navigator.permissions.query({name: "geolocation"}).then(function (s) { s.state === "denied" ? show("") : locate(true); },
+                                                                  function () { locate(true); });
+        else locate(true);
         </script>
-        </main></body></html>
+        </body></html>
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: HTTPRouteFilter
@@ -133,9 +233,8 @@ spec:
         <footer>Data: NOAA GHCN-Daily (US HCN), Open-Meteo. Built on the lakehouse described at <a href="https://pradeepr.cloud">pradeepr.cloud</a>.</footer>
         </main></body></html>
 ---
-# /locate: asks the browser for the visitor's location and opens "Weather by location" at the nearest station
-# (?lat=&lon=, which the dashboard's datasets read with url_param). The coordinates are rounded to 0.01° (about 1 km)
-# in the browser; nothing is stored. Linked from the dashboard's note. (2026-12-29)
+# /locate: forwards to /weather-by-location?locate=1, which asks for the location at once. (2026-12-29; a forward
+# since 2026-12-30, when /weather-by-location became the page around the dashboard)
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: HTTPRouteFilter
 metadata: {name: dashboards-locate, namespace: lakehouse}
@@ -146,30 +245,10 @@ spec:
     body:
       type: Inline
       inline: |
-        <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>Weather by location</title><style>
-        body{margin:0;min-height:100vh;background:#0d1626;color:#e8edf5;font:16px/1.5 system-ui,-apple-system,Segoe UI,sans-serif;display:grid;place-items:center}
-        main{max-width:560px;padding:32px} h1{font-size:24px;margin:0 0 8px} p{color:#9aa7ba} a{color:#8fb3ff}
-        </style></head><body><main>
-        <h1>Weather by location</h1>
-        <p id="msg">Opening the weather station nearest you. Your browser asks first; only coordinates rounded to about 1 km are passed on, and nothing is stored.</p>
-        <p><a id="skip" href="/superset/dashboard/weather-by-location/?standalone=1">Continue without my location</a> (Central Park, New York).</p>
-        <script>
-        var DASH = "/superset/dashboard/weather-by-location/?standalone=1", done = false, msg = document.getElementById("msg");
-        function go(q) { if (done) return; done = true; location.replace(DASH + (q || "")); }
-        function here(p) { msg.textContent = "Found you. Opening the nearest station\u2026";
-          go("&lat=" + p.coords.latitude.toFixed(2) + "&lon=" + p.coords.longitude.toFixed(2)); }
-        if (!navigator.geolocation) go();
-        else {
-          var ask = function () { navigator.geolocation.getCurrentPosition(here, function () { go(); },
-                                   {enableHighAccuracy: false, timeout: 8000, maximumAge: 600000}); };
-          if (navigator.permissions && navigator.permissions.query)
-            navigator.permissions.query({name: "geolocation"}).then(function (s) { s.state === "denied" ? go() : ask(); }, ask);
-          else ask();
-          setTimeout(function () { go(); }, 10000);   // the prompt left unanswered
-        }
-        </script>
-        </main></body></html>
+        <!doctype html><html lang="en"><head><meta charset="utf-8"><title>Weather by location</title>
+        <meta http-equiv="refresh" content="0; url=/weather-by-location?locate=1">
+        <script>location.replace("/weather-by-location?locate=1")</script></head>
+        <body><a href="/weather-by-location?locate=1">Weather by location</a></body></html>
 ---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute

@@ -57,10 +57,15 @@ API get the admin password on stdin.
   (`30-today-weather.yaml`).
 - **Weather by location** reads its own gold tables ([`../pipeline/`](../pipeline/)): the charts
   `noaa_gold.station_monthly_cube` (station_monthly with the station columns joined in, partitioned by state), the
-  record cards `noaa_gold.station_records`. The station is the ZIP code typed in the filter (`noaa_gold.zip_station`,
-  Census ZIP centroids to the nearest station still reporting), else the visitor's location (`?lat=&lon=`, set by the
-  `/today`, `/weather-by-location` and `/locate` pages after the browser asks), else Central Park; a location outside
-  the contiguous US (`noaa_gold.dim_lower48`, the Census outline) gets Central Park too. Today in weather history uses
+  record cards `noaa_gold.station_records`. On the public site, `/weather-by-location` is a page around the dashboard
+  with one box for a ZIP code or a city: as you type it asks Superset's chart-data API (as the Public role) for
+  matches in `noaa_gold.location_search` (dataset `location_search`, granted in `public-role.py`; Census ZIP codes,
+  each with the city covering most of its land, and Census places), and a pick reloads the dashboard with `?zip=` or
+  `?place=` (no Apply button; Superset's filter bar is hidden there with `show_filters=false`). The station is that
+  ZIP code's nearest station still reporting (`noaa_gold.zip_station`), or the city's, else the visitor's location
+  (`?lat=&lon=`, from the page's "Use my location" button or `/locate`), else Central Park; a place outside the
+  contiguous US (`noaa_gold.dim_lower48`, the Census outline) gets Central Park too. Signed in to Superset, the ZIP
+  filter on the left still works. Today in weather history uses
   the same location default until a station is clicked.
 - **Temperature colours.** `superset-values.yaml` adds `blue_yellow_red` (below normal blue, above red, centred on pale
   yellow) because the built-in `red_yellow_blue` paints the lowest value red. *US climate since 1895* sets no

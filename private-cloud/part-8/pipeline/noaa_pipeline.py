@@ -24,7 +24,8 @@ MODE=incremental bronze: replace the current year from NOAA's by_year file; silv
 MODE=gold        gold only, from the silver already there (after a change to the gold tables)
 MODE=maintenance only the retention step below (every other run ends with it too)
 
-Retention, at the end of every run: on each lake table, expire snapshots older than OLDER_THAN_DAYS (3) but keep the
+Compaction and retention, at the end of every run: on each lake table, merge small data files (where a partition
+has 5 or more), then expire snapshots older than OLDER_THAN_DAYS (3) but keep the
 last RETAIN_LAST (3), and keep at most 10 old metadata files. The tables are overwritten daily (the today job every
 4 hours), and without expiry every old version stays in RustFS: 13.7 GiB stored for 1.1 GiB of current data
 (2026-12-30). MAINT_TABLES (comma-separated) limits it to some tables.
@@ -100,6 +101,11 @@ def maintain():
         if any(props.get(k) != v for k, v in METADATA_PROPS.items()):       # only when not set yet: each ALTER commits
             sets = ", ".join(f"'{k}' = '{v}'" for k, v in METADATA_PROPS.items())
             spark.sql(f"ALTER TABLE lake.{table} SET TBLPROPERTIES ({sets})")
+        # Compaction: bin-pack small files into ~128 MiB ones, only where a partition has at least 5 files to merge,
+        # so the tables already written as one file per partition are left alone (no new snapshot).
+        c = spark.sql(f"CALL lake.system.rewrite_data_files(table => '{table}', options => map("
+                      f"'min-input-files', '5', 'target-file-size-bytes', '134217728'))").collect()[0].asDict()
+        print("compaction", table, {k: v for k, v in c.items() if v})
         r = spark.sql(f"CALL lake.system.expire_snapshots(table => '{table}', older_than => TIMESTAMP '{older}', "
                       f"retain_last => {RETAIN_LAST})").collect()[0].asDict()
         print("retention", table, {k: v for k, v in r.items() if v})
@@ -314,8 +320,10 @@ records = (dim.select("station_id", F.col("name").alias("station_name"), "state"
            .join(cold, "station_id", "left").join(wet, "station_id", "left"))
 ensure("noaa_gold.station_records", """station_id STRING, station_name STRING, state STRING, station_label STRING,
        years BIGINT, hottest_f DOUBLE, hottest_date DATE, hottest_ties BIGINT, coldest_f DOUBLE, coldest_date DATE,
-       coldest_ties BIGINT, wettest_in DOUBLE, wettest_month DATE, wettest_ties BIGINT""", "state")
-replace_all(records.select(spark.table("lake.noaa_gold.station_records").columns), "noaa_gold.station_records")
+       coldest_ties BIGINT, wettest_in DOUBLE, wettest_month DATE, wettest_ties BIGINT""", None)
+# One row per station, under 1 MiB: one file. Partitioned by state (until 2026-12-30) it was 48 tiny files.
+replace_all(records.select(spark.table("lake.noaa_gold.station_records").columns).coalesce(1),
+            "noaa_gold.station_records")
 
 # ZIP code -> nearest station, for the dashboards' ZIP box: every ZCTA centroid in the Census Bureau's gazetteer
 # (landed by ingest.sh) against the stations still reporting (last year of record this year or last), by great-circle
@@ -337,6 +345,54 @@ nearest = (pairs.withColumn("rk", F.row_number().over(Window.partitionBy("zip").
 ensure("noaa_gold.zip_station", """zip STRING, zip_lat DOUBLE, zip_lon DOUBLE, station_id STRING, station_name STRING,
        state STRING, station_label STRING, distance_km DOUBLE""", "truncate(1, zip)")
 replace_all(nearest.select(spark.table("lake.noaa_gold.zip_station").columns), "noaa_gold.zip_station")
+
+# The ZIP-or-city search on dashboards.pradeepr.cloud/weather-by-location: one row per ZIP code and one per Census
+# place (city, town, village, CDP), each with a label to show, a lower-case search key matched by prefix, its centre
+# and a weight for the order of the suggestions. A ZIP code's city is the place that covers most of its land (the 2020
+# ZCTA-to-place relationship file), else, where its land overlaps no place (rural ZIP codes), the nearest place centre
+# within about a degree. Places are weighted by land area, incorporated ones (FUNCSTAT A) five times a CDP. (2026-12-30)
+PLACES = f"{RAW}/reference/census/2024_Gaz_place_national.txt"
+REL = f"{RAW}/reference/census/tab20_zcta520_place20_natl.txt"
+SUFFIX = (r" (city and borough|consolidated government|metropolitan government|metro government|unified government|"
+          r"urban county|municipality|city|town|township|village|borough|CDP|comunidad|zona urbana|plantation|"
+          r"corporation)( \(balance\))?$")
+gp = spark.read.option("header", True).option("sep", "\t").csv(PLACES)
+gp = gp.toDF(*[c.strip() for c in gp.columns])
+places = gp.select(F.col("GEOID").alias("place_id"), F.col("USPS").alias("st"),
+                   F.trim(F.regexp_replace(F.regexp_replace("NAME", r" \(balance\)$", ""), SUFFIX, "")).alias("pname"),
+                   F.trim("INTPTLAT").cast("double").alias("lat"), F.trim("INTPTLONG").cast("double").alias("lon"),
+                   (F.col("ALAND").cast("double") * F.when(F.col("FUNCSTAT") == "A", 5.0).otherwise(1.0)).alias("weight"))
+places = places.withColumn("place_label", F.concat_ws(", ", "pname", "st"))
+rel = spark.read.option("header", True).option("sep", "|").csv(REL)
+rel = rel.toDF(*[c.strip().lstrip("\ufeff") for c in rel.columns])
+overlap = (rel.where(F.col("GEOID_ZCTA5_20").isNotNull() & (F.col("GEOID_ZCTA5_20") != ""))
+           .select(F.col("GEOID_ZCTA5_20").alias("zip"), F.col("GEOID_PLACE_20").alias("place_id"),
+                   F.col("AREALAND_PART").cast("double").alias("part"))
+           .withColumn("rk", F.row_number().over(Window.partitionBy("zip").orderBy(F.desc("part"), "place_id")))
+           .where("rk = 1").join(places.select("place_id", "place_label"), "place_id").select("zip", "place_label"))
+cell = lambda la, lo: F.concat_ws(":", F.floor(la).cast("int"), F.floor(lo).cast("int"))
+around = places.select("place_label", "lat", "lon", F.explode(F.array(*[
+    cell(F.col("lat") + a, F.col("lon") + b) for a in (-1, 0, 1) for b in (-1, 0, 1)])).alias("cell"))
+unmatched = zips.join(overlap, "zip", "left_anti").withColumn("cell", cell(F.col("zip_lat"), F.col("zip_lon")))
+nearest_place = (unmatched.join(around, "cell")
+                 .withColumn("d", F.pow(F.col("lat") - F.col("zip_lat"), 2) +
+                             F.pow((F.col("lon") - F.col("zip_lon")) * F.cos(F.radians("zip_lat")), 2))
+                 .withColumn("rk", F.row_number().over(Window.partitionBy("zip").orderBy("d", "place_label")))
+                 .where("rk = 1").select("zip", "place_label"))
+zip_city = overlap.unionByName(nearest_place)
+norm = lambda c: F.trim(F.regexp_replace(F.lower(F.regexp_replace(c, "[^A-Za-z0-9]+", " ")), " +", " "))
+zip_rows = (zips.join(zip_city, "zip", "left").select(
+    F.lit("zip").alias("kind"), F.col("zip").alias("key"),
+    F.concat_ws(" \u00b7 ", "zip", "place_label").alias("label"), "place_label",
+    norm(F.concat_ws(" ", "zip", "place_label")).alias("search"),
+    F.col("zip_lat").alias("lat"), F.col("zip_lon").alias("lon"), F.lit(0.0).alias("weight")))
+place_rows = places.select(F.lit("place").alias("kind"), F.col("place_id").alias("key"),
+                           F.col("place_label").alias("label"), "place_label",
+                           norm("place_label").alias("search"), "lat", "lon", "weight")
+ensure("noaa_gold.location_search", """kind STRING, key STRING, label STRING, place_label STRING, search STRING,
+       lat DOUBLE, lon DOUBLE, weight DOUBLE""", None)
+replace_all(zip_rows.unionByName(place_rows).select(spark.table("lake.noaa_gold.location_search").columns)
+            .orderBy("search").coalesce(1), "noaa_gold.location_search")
 
 # The contiguous US boundary (one row of WKT, from lower48.py), so a dashboard can tell a location in the lower 48
 # from one in Canada, Mexico or overseas with Trino's ST_Contains.
@@ -364,6 +420,7 @@ replace_all(central_park.coalesce(1), "noaa_gold.central_park_daily")
 maintain()
 
 for t in [BRONZE, SILVER, "noaa_gold.dim_station", "noaa_gold.station_monthly", "noaa_gold.state_annual",
-          "noaa_gold.daily_by_calendar_day", "noaa_gold.station_monthly_cube", "noaa_gold.station_records", "noaa_gold.zip_station", "noaa_gold.central_park_daily"]:
+          "noaa_gold.daily_by_calendar_day", "noaa_gold.station_monthly_cube", "noaa_gold.station_records", "noaa_gold.zip_station", "noaa_gold.central_park_daily",
+          "noaa_gold.location_search"]:
     print(t, spark.table(f"lake.{t}").count())
 spark.stop()

@@ -11,6 +11,9 @@ choice). Superset's dashboard list is filtered by data access, so the other dash
 from superset.app import create_app
 
 DASHBOARDS = ["today", "weather-by-location", "us-climate"]
+# Datasets the public pages read without a dashboard: the ZIP-or-city search of dashboards.pradeepr.cloud/
+# weather-by-location (build-climate-dashboards.py). (2026-12-30)
+EXTRA_DATASETS = ["location_search"]
 VIEWS = [
     ("can_dashboard", "Superset"),            # the dashboard page
     ("can_read", "Dashboard"),                # /api/v1/dashboard/<slug>, its charts and datasets
@@ -46,6 +49,8 @@ with app.app_context():
             for t in f.get("targets", []):                                # and the filters' (stations)
                 if t.get("datasetId"):
                     datasets.add(db.session.get(SqlaTable, t["datasetId"]))
+    for name in EXTRA_DATASETS:                                           # on no dashboard
+        datasets.add(db.session.query(SqlaTable).filter_by(table_name=name).one())
     for ds in sorted(datasets, key=lambda d: d.id):
         pv = sm.add_permission_view_menu("datasource_access", ds.perm)
         pvs.append(pv)

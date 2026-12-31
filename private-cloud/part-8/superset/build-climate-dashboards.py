@@ -85,8 +85,11 @@ def dataset(name, sql, dttm=None, cache_timeout=None, metrics=None):
 # read one state's file. (Before: this joined station_monthly to dim_station in every chart's query, about a minute
 # each with the dozen charts running at once.)
 CENTRAL_PARK = "USW00094728"
-# Which station: the ZIP code typed in the dashboard's ZIP filter (its nearest station still reporting, from
-# noaa_gold.zip_station), else the visitor's location (?lat=&lon= in the dashboard URL, set by dashboards.pradeepr.cloud/
+# Which station: the ZIP code typed in the dashboard's ZIP filter or, on the public site, in the ZIP box of the page
+# around the dashboard (dashboards.pradeepr.cloud/weather-by-location, which passes it as ?zip=, five digits only; the
+# filter bar is hidden there with show_filters=false) (its nearest station still reporting, from
+# noaa_gold.zip_station, labelled with its city from noaa_gold.location_search), else a city picked in that box
+# (?place=, the Census place id, seven digits: the station nearest the place's centre), else the visitor's location (?lat=&lon= in the dashboard URL, set by dashboards.pradeepr.cloud/
 # locate from the browser's geolocation; nearest by great-circle distance), else Central Park. The ZIP goes through
 # where_in (quoted) and the coordinates through float, so nothing else reaches the SQL. The filter is taken out of the
 # query (remove_filter) and each dataset has an empty zip column, so Superset counts the filter as applied.
@@ -104,13 +107,30 @@ NEAREST_ACTIVE = """SELECT station_id, state, state || ' - ' || name AS station_
        round(great_circle_distance({{ lat | float }}, {{ lon | float }}, latitude, longitude), 1) AS distance_km
 FROM lake.noaa_gold.station_lookup WHERE last_year >= year(current_date) - 1 ORDER BY 4 LIMIT 1"""
 PICK = """(SELECT station_id, state, station_label, distance_km, near FROM (
-{%- set z = filter_values('zip', remove_filter=True) -%}
+{%- set uz = url_param('zip') or '' -%}
+{%- set z = filter_values('zip', remove_filter=True) or ([uz] if uz | length == 5 and uz.isdigit() else []) -%}
+{%- set up = url_param('place') or '' -%}{%- set pl = [up] if up | length == 7 and up.isdigit() else [] -%}
 {%- set lat = url_param('lat') -%}{%- set lon = url_param('lon') -%}
 {%- if z %}
-SELECT station_id, state, station_label, distance_km, 'ZIP code ' || zip AS near, 0 AS prio
-FROM lake.noaa_gold.zip_station WHERE zip IN {{ z | where_in }} AND """ + LOWER48.format(lat="zip_lat", lon="zip_lon") + """
+SELECT zs.station_id, zs.state, zs.station_label, zs.distance_km,
+       'ZIP code ' || zs.zip || coalesce(' (' || l.place_label || ')', '') AS near, 0 AS prio
+FROM lake.noaa_gold.zip_station zs
+LEFT JOIN lake.noaa_gold.location_search l ON l.kind = 'zip' AND l.key = zs.zip
+WHERE zs.zip IN {{ z | where_in }} AND """ + LOWER48.format(lat="zs.zip_lat", lon="zs.zip_lon") + """
 UNION ALL
 SELECT station_id, state, state || ' - ' || name, CAST(NULL AS double), 'outside:ZIP code ' || {{ z | where_in }}, 1
+FROM lake.noaa_gold.station_lookup WHERE station_id = '""" + CENTRAL_PARK + """'
+{%- elif pl %}
+SELECT * FROM (SELECT s.station_id, s.state, s.state || ' - ' || s.name AS station_label,
+       round(great_circle_distance(p.lat, p.lon, s.latitude, s.longitude), 1) AS distance_km, p.place_label AS near,
+       IF(""" + LOWER48.format(lat="p.lat", lon="p.lon") + """, 0, 2) AS prio
+  FROM (SELECT lat, lon, place_label FROM lake.noaa_gold.location_search
+        WHERE kind = 'place' AND key IN {{ pl | where_in }}) p
+  CROSS JOIN lake.noaa_gold.station_lookup s WHERE s.last_year >= year(current_date) - 1 ORDER BY 4 LIMIT 1) n
+UNION ALL
+SELECT station_id, state, state || ' - ' || name, CAST(NULL AS double),
+       'outside:' || (SELECT max(place_label) FROM lake.noaa_gold.location_search
+                      WHERE kind = 'place' AND key IN {{ pl | where_in }}), 1
 FROM lake.noaa_gold.station_lookup WHERE station_id = '""" + CENTRAL_PARK + """'
 {%- elif lat and lon %}
 SELECT station_id, state, station_label, distance_km, 'your location' AS near,
@@ -180,6 +200,11 @@ WHERE m.prcp_in > q.q3 + 1.5 * (q.q3 - q.q1) OR m.prcp_in < q.q1 - 1.5 * (q.q3 -
 
 
 # The ZIP filter's options: every ZIP code, searched as you type (no default: until then, the location or Central Park).
+# The ZIP-or-city search of dashboards.pradeepr.cloud/weather-by-location: the page asks Superset's chart-data API
+# for the rows whose search key starts with what was typed. On no dashboard: public-role.py grants it by name, and
+# the page has this dataset's id.
+SEARCH = dataset("location_search", """
+SELECT kind, key, label, search, weight FROM lake.noaa_gold.location_search""", cache_timeout=30 * 86400)
 ZIPS = dataset("zip_codes", """
 SELECT zip, station_label FROM lake.noaa_gold.zip_station""", cache_timeout=30 * 86400)
 # The record cards: one row per station (noaa_gold.station_records), each card's text ready to show.
@@ -730,9 +755,12 @@ CARD_CSS = (f"{', '.join(c + ' th' for c in CARDS.split(', '))} {{ font-size: 0 
             f"padding: 0 !important; border: 0 !important; height: 0 !important; }}\n"
             f"{', '.join(c + ' tr' for c in CARDS.split(', '))} {{ background: transparent !important; }}\n"
             f"{', '.join(c + ' td' for c in CARDS.split(', '))} {{ pointer-events: none; border: 0 !important; padding-left: 0 !important; }}\n")
-LOC_NOTE = ("**Type a ZIP code** in the filter on the left and every chart shows the nearest weather station still "
-            "reporting, or [**use your location**](/locate) (your browser asks first; only the rounded coordinates "
-            "reach the dashboard). Until then: Central Park, New York.")
+# No links in the note: on the public site the dashboard runs inside the ZIP page's frame.
+LOC_NOTE = ("**Type a ZIP code or a city** in the box above (signed in to Superset: the ZIP filter on the left) and "
+            "every chart shows the nearest weather station still reporting, or **use your location** with the button "
+            "next to it "
+            "(your browser asks first; only the rounded coordinates reach the dashboard). Until then: Central Park, "
+            "New York.")
 d2 = dashboard("Weather by location", "weather-by-location", [
     [(LOC_NOTE, 5, 26), (loc["station"], 7, 26)],
     [(loc["years"], 3, 30), (loc["hottest"], 3, 30), (loc["coldest"], 3, 30), (loc["wettest"], 3, 30)],
@@ -797,6 +825,6 @@ for name in ["daily_weather_on_this_day", "today_weather", "calendar_days", "tod
     did = find("dataset", "table_name", name)
     if did:
         ok(S.delete(f"{B}/dataset/{did}"))
-print(json.dumps({"datasets": {"location": LOC, "national": NAT, "stations": STN, "today_vs_history": TVS, "today_records": RECS,
+print(json.dumps({"datasets": {"search": SEARCH, "location": LOC, "national": NAT, "stations": STN, "today_vs_history": TVS, "today_records": RECS,
                                "today_date_by_year": YRS}, "dashboards": {"us-climate": d1, "weather-by-location": d2, "today": d3},
                   "charts": len(nat) + len(loc) + len(station) + len(us)}))
