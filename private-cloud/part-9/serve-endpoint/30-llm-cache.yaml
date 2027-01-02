@@ -1,0 +1,31 @@
+# The cache volume on the GPU node, shared by every endpoint: Hugging Face downloads (HF_HOME=/models/hf: each model
+# is downloaded once, by the first endpoint that serves it). And a Job that pulls Ray's LLM image onto the GPU node
+# ahead of time (about 12 GB: Ray Serve LLM 2.61 with vLLM 0.34 and NCCL 2.31, nothing else to install), so the
+# first endpoint doesn't wait for it. Storage class local-path: any class the GPU node can mount will do.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: llm-cache, namespace: llm}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: {requests: {storage: 100Gi}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: llm-image, namespace: llm}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector: {node.pradeepr.cloud/pool: gpu}
+      tolerations: [{key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}]
+      containers:
+      - name: pull
+        image: rayproject/ray-llm:2.61.0-py312-cu130
+        resources: {requests: {cpu: 500m, memory: 1Gi}}
+        command: ["sh", "-c", "mkdir -p /models/hf && python -c \"import ray, vllm; print('ready: ray', ray.__version__, 'vllm', vllm.__version__)\" 2>/dev/null"]
+        volumeMounts: [{name: cache, mountPath: /models}]
+      volumes:
+      - {name: cache, persistentVolumeClaim: {claimName: llm-cache}}

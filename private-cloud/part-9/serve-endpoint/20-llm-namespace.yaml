@@ -1,0 +1,38 @@
+# The namespace for the endpoints, and a Kueue queue for the GPU: an endpoint's pod is admitted against a quota of
+# one GPU, so two endpoints (or an endpoint and anything else on this ClusterQueue) take turns instead of fighting
+# over it. Needs Kueue (v0.21 here) with its pod integration enabled; the pods carry the queue label.
+# Kueue only manages pods in the namespaces its managedJobsNamespaceSelector picks (here: label kueue-managed=true;
+# see `kubectl -n kueue-system get cm kueue-manager-config`): without the label, pods would skip the queue.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: llm
+  labels: {kueue-managed: "true"}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ResourceFlavor
+metadata: {name: llm-gpu-node}
+spec:
+  nodeLabels: {node.pradeepr.cloud/pool: gpu}
+  tolerations:
+  - {key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: ClusterQueue
+metadata: {name: llm}
+spec:
+  namespaceSelector:
+    matchLabels: {kubernetes.io/metadata.name: llm}
+  resourceGroups:
+  - coveredResources: ["cpu", "memory", "nvidia.com/gpu"]
+    flavors:
+    - name: llm-gpu-node
+      resources:
+      - {name: cpu, nominalQuota: "10"}
+      - {name: memory, nominalQuota: 32Gi}
+      - {name: nvidia.com/gpu, nominalQuota: "1"}
+---
+apiVersion: kueue.x-k8s.io/v1beta2
+kind: LocalQueue
+metadata: {name: gpu, namespace: llm}
+spec: {clusterQueue: llm}
