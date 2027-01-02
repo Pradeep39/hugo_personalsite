@@ -1,9 +1,12 @@
 # A Kueue queue for the GPU: the runs of this experiment are admitted against a quota of one GPU, so they wait their
 # turn instead of fighting over it (and share it with anything else on the same ClusterQueue). Needs Kueue (v0.21
 # here) with the pod integration enabled. Namespace tp-pp, LocalQueue gpu: gpu-run.sh's defaults.
+# Kueue only manages pods in the namespaces its managedJobsNamespaceSelector picks (here: label kueue-managed=true).
 apiVersion: v1
 kind: Namespace
-metadata: {name: tp-pp}
+metadata:
+  name: tp-pp
+  labels: {kueue-managed: "true"}
 ---
 apiVersion: kueue.x-k8s.io/v1beta2
 kind: ResourceFlavor

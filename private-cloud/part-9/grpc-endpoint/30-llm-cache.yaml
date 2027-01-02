@@ -1,0 +1,40 @@
+# The cache volume on the GPU node, shared by every endpoint: Hugging Face downloads (HF_HOME=/models/hf: each model
+# is downloaded once, by the first endpoint that serves it) and the Python packages the vLLM image lacks, installed
+# once by the Job below with the vLLM image itself (so they match its Python): Ray, which places the ranks on
+# fractions of the GPU, and vLLM's gRPC service (smg-grpc-servicer, the vllm[grpc] extra, with a newer grpcio).
+# Versions pinned as tested (2027-01-01). Storage class local-path: any class the GPU node can mount will do.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: llm-cache, namespace: llm}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources: {requests: {storage: 100Gi}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: llm-setup, namespace: llm}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      nodeSelector: {node.pradeepr.cloud/pool: gpu}
+      tolerations: [{key: dedicated, operator: Equal, value: gpu, effect: PreferNoSchedule}]
+      containers:
+      - name: setup
+        image: vllm/vllm-openai:v0.36.0
+        resources: {requests: {cpu: 500m, memory: 1Gi}}
+        command: ["sh", "-euc"]
+        args:
+        - |
+          T=/models/pylib-serve
+          pip install -q --target $T "ray[default]==2.61.0" "protobuf==7.37.1"
+          pip install -q --no-deps --target $T --upgrade smg-grpc-servicer==0.19.0 smg-grpc-proto==0.9.0 \
+            grpcio==1.86.1 grpcio-reflection==1.86.1 grpcio-health-checking==1.86.1
+          mkdir -p /models/hf
+          PYTHONPATH=$T python3 -c "import ray, grpc, smg_grpc_servicer, vllm; print('ready: ray', ray.__version__, 'grpcio', grpc.__version__, 'vllm', vllm.__version__)"
+        volumeMounts: [{name: cache, mountPath: /models}]
+      volumes:
+      - {name: cache, persistentVolumeClaim: {claimName: llm-cache}}
